@@ -142,4 +142,8 @@ public class S3Service {
     public String getBucketName() {
         return bucketName;
     }
+
+    public S3Client s3Client() {
+        return s3Client;
+    }
 }

@@ -2,6 +2,7 @@ package com.documentprocessor.controller;
 
 import com.documentprocessor.dto.DocumentResponse;
 import com.documentprocessor.entity.Document.Status;
+import com.documentprocessor.service.AdminService;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
@@ -13,11 +14,18 @@ import org.springframework.web.bind.annotation.*;
 @RequestMapping("/api/v1/admin")
 public class AdminController {
 
-    // TODO: Implement admin service methods
-    // GET /api/v1/admin/dashboard - Dashboard summary cards
-    // GET /api/v1/admin/documents - All documents with filtering
-    // GET /api/v1/admin/documents/failed - Failed documents only
-    // POST /api/v1/admin/documents/{id}/retry - Manual retry
+    private final AdminService adminService;
+
+    public AdminController(AdminService adminService) {
+        this.adminService = adminService;
+    }
+
+    @GetMapping("/dashboard")
+    @PreAuthorize("hasRole('ADMIN')")
+    public ResponseEntity<AdminService.DashboardStats> getDashboardStats() {
+        AdminService.DashboardStats stats = adminService.getDashboardStats();
+        return ResponseEntity.ok(stats);
+    }
 
     @GetMapping("/documents")
     @PreAuthorize("hasRole('ADMIN')")
@@ -27,9 +35,8 @@ public class AdminController {
             @RequestParam(required = false) Status status,
             @RequestParam(required = false) String fileType
     ) {
-        // TODO: Implement admin document listing with filters
-        Pageable pageable = PageRequest.of(page, size);
-        return ResponseEntity.ok(Page.empty(pageable));
+        Page<DocumentResponse> documents = adminService.getAllDocuments(page, size, status, fileType);
+        return ResponseEntity.ok(documents);
     }
 
     @GetMapping("/documents/failed")
@@ -38,15 +45,21 @@ public class AdminController {
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "10") int size
     ) {
-        // TODO: Implement failed documents listing
-        Pageable pageable = PageRequest.of(page, size);
-        return ResponseEntity.ok(Page.empty(pageable));
+        Page<DocumentResponse> documents = adminService.getFailedDocuments(page, size);
+        return ResponseEntity.ok(documents);
     }
 
-    @PostMapping("/documents/{documentId}/retry")
+    @GetMapping("/documents/{id}")
     @PreAuthorize("hasRole('ADMIN')")
-    public ResponseEntity<Void> retryFailedDocument(@PathVariable String documentId) {
-        // TODO: Implement manual retry
+    public ResponseEntity<DocumentResponse> getDocumentById(@PathVariable Long id) {
+        DocumentResponse document = adminService.getDocumentById(id);
+        return ResponseEntity.ok(document);
+    }
+
+    @PostMapping("/documents/{id}/retry")
+    @PreAuthorize("hasRole('ADMIN')")
+    public ResponseEntity<Void> retryFailedDocument(@PathVariable Long id) {
+        adminService.retryDocument(id);
         return ResponseEntity.ok().build();
     }
 }

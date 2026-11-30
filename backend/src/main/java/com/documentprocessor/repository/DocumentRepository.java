@@ -23,4 +23,6 @@ public interface DocumentRepository extends JpaRepository<Document, Long> {
     Optional<Document> findByTextractJobId(String textractJobId);
     boolean existsByDocumentId(String documentId);
     Page<Document> findByFileNameContainingIgnoreCase(String fileName, Pageable pageable);
+
+    long countByStatus(Status status);
 }

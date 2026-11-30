@@ -14,7 +14,7 @@ This system automates document handling by:
 ## Features
 
 ### Customer Features
-- User registration and authentication
+- User registration and authentication (JWT)
 - Document upload (PDF, PNG, JPG)
 - Processing status tracking
 - Extracted text viewing
@@ -30,6 +30,10 @@ This system automates document handling by:
 
 ```
 Customer Frontend → Spring Boot API → S3 (Upload) → SQS (Queue) → Java Worker → Textract → PostgreSQL
+                        ↓                                                       ↑
+                    Presigned URL                                                      SNS
+                        ↓                                                               |
+                  API Endpoint ←——————————————— SQS Message ←——————————————— S3 Event
 ```
 
 ## Technology Stack
@@ -43,7 +47,15 @@ Customer Frontend → Spring Boot API → S3 (Upload) → SQS (Queue) → Java W
 | OCR | Amazon Textract |
 | Notifications | Amazon SNS |
 | Monitoring | Amazon CloudWatch |
-| Frontend | HTML5, CSS3, Bootstrap 5, JavaScript |
+| Frontend | HTML5, CSS3, Bootstrap 5, JavaScript, React |
+
+## Project Status
+
+| Component | Status |
+|-----------|--------|
+| Day 1: Spring Boot foundation, authentication, S3 integration | ✅ Complete |
+| Day 2: SQS workers, Textract integration, async processing | ✅ Complete |
+| Day 3: Dashboard, frontend integration, testing | ✅ In Progress |
 
 ## Prerequisites
 
@@ -104,6 +116,7 @@ java -jar target/document-processing-system-0.0.1-SNAPSHOT.jar --spring.profiles
 - `GET /api/v1/documents/{id}/status` - Get document status
 
 ### Admin (requires ADMIN role)
+- `GET /api/v1/admin/dashboard` - Get dashboard statistics
 - `GET /api/v1/admin/documents` - List all documents
 - `GET /api/v1/admin/documents/failed` - List failed documents
 - `POST /api/v1/admin/documents/{id}/retry` - Retry failed document
@@ -126,12 +139,16 @@ document-processing-system/
 │   │   ├── repository/     # JPA repositories
 │   │   ├── security/       # JWT security
 │   │   ├── service/        # Business logic
+│   │   ├── worker/         # Background processors
 │   │   └── DocumentProcessingApplication.java
 │   └── pom.xml             # Maven dependencies
 ├── database/
 │   └── schema.sql          # PostgreSQL schema
 ├── frontend/
-│   └── (frontend code)
+│   ├── src/
+│   │   ├── App.tsx         # Main dashboard component
+│   │   └── index.html      # Entry point
+│   └── package.json        # Node.js dependencies
 ├── docker-compose.yml      # Docker configuration
 └── README.md
 ```
@@ -144,6 +161,7 @@ document-processing-system/
 - Private S3 buckets
 - Presigned URLs for secure uploads/downloads
 - IAM least-privilege policies
+- No AWS credentials in code
 
 ## Database Schema
 
@@ -174,9 +192,9 @@ document-processing-system/
 
 ## Development Timeline
 
-- **Day 1**: Foundation and Storage (This milestone)
-- **Day 2**: Event-driven Processing
-- **Day 3**: Dashboard and Final Integration
+- **Day 1**: ✅ Foundation and Storage - Spring Boot project, PostgreSQL schemas, S3 integration, presigned URLs, authentication, document upload
+- **Day 2**: ✅ Event-driven Processing - SQS queues, workers, Textract integration (sync/async), SNS handling, retry logic, status transitions
+- **Day 3**: 🔄 Dashboard and Integration - Customer dashboard, document management, admin features, testing
 
 ## License
 

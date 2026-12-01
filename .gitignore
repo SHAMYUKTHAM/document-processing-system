@@ -1,0 +1,53 @@
+# IDE
+.idea/
+.vscode/
+*.iml
+*.iws
+*.ipr
+*.class
+*.jar
+*.war
+*.ear
+
+# Maven
+target/
+.mvn/
+
+# Logs
+*.log
+logs/
+
+# Environment
+.env
+.env.local
+*.local
+
+# Database
+# *.sql
+# *.dump
+# Keep schema files in database/ directory
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Secrets
+application-*-secrets.yml
+
+# Coverage
+jacoco/
+.coverage/
+
+# Build
+dist/
+build/
+
+# OS-specific
+*.tmp
+*.temp
+
+# Local development configuration
+backend/src/main/resources/application-dev.yml
+
+# Claude Code local settings
+.claude/settings.local.json

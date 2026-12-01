@@ -11,11 +11,7 @@
 
 # Maven
 target/
-!.mvn/wrapper/maven-wrapper.jar
 .mvn/
-!**/*.jar
-!**/*.war
-!**/*.ear
 
 # Logs
 *.log
@@ -49,3 +45,9 @@ build/
 # OS-specific
 *.tmp
 *.temp
+
+# Local development configuration
+backend/src/main/resources/application-dev.yml
+
+# Claude Code local settings
+.claude/settings.local.json

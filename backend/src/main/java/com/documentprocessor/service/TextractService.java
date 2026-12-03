@@ -2,6 +2,7 @@ package com.documentprocessor.service;
 
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
+import software.amazon.awssdk.core.SdkBytes;
 import software.amazon.awssdk.core.exception.SdkClientException;
 import software.amazon.awssdk.services.textract.TextractClient;
 import software.amazon.awssdk.services.textract.model.*;
@@ -25,7 +26,7 @@ public class TextractService {
         try {
             DetectDocumentTextRequest request = DetectDocumentTextRequest.builder()
                     .document(Document.builder()
-                            .bytes(java.nio.ByteBuffer.wrap(imageBytes))
+                            .bytes(SdkBytes.fromByteArray(imageBytes))
                             .build())
                     .build();
 

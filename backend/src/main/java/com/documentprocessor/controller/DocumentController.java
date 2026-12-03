@@ -1,12 +1,13 @@
 package com.documentprocessor.controller;
 
 import com.documentprocessor.dto.DocumentResponse;
+import com.documentprocessor.dto.DocumentResultResponse;
+import com.documentprocessor.dto.UploadUrlRequest;
 import com.documentprocessor.dto.UploadUrlResponse;
-import com.documentprocessor.service.DocumentService;
 import com.documentprocessor.security.JwtService;
-import jakarta.validation.constraints.NotBlank;
-import jakarta.validation.constraints.Positive;
-import jakarta.validation.constraints.Size;
+import com.documentprocessor.service.DocumentService;
+import jakarta.validation.Valid;
+import org.springframework.data.domain.Page;
 import org.springframework.http.ResponseEntity;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.*;
@@ -29,12 +30,11 @@ public class DocumentController {
     @PostMapping("/upload-url")
     public ResponseEntity<UploadUrlResponse> generateUploadUrl(
             @RequestHeader("Authorization") String authHeader,
-            @RequestParam String fileName,
-            @RequestParam String fileType,
-            @RequestParam long fileSize
+            @Valid @RequestBody UploadUrlRequest request
     ) {
         String email = extractEmail(authHeader);
-        UploadUrlResponse response = documentService.generateUploadUrl(email, fileName, fileType, fileSize);
+        UploadUrlResponse response = documentService.generateUploadUrl(
+                email, request.fileName(), request.fileType(), request.fileSize());
         return ResponseEntity.ok(response);
     }
 
@@ -49,14 +49,13 @@ public class DocumentController {
     }
 
     @GetMapping
-    public ResponseEntity<?> getUserDocuments(
+    public ResponseEntity<Page<DocumentResponse>> getUserDocuments(
             @RequestHeader("Authorization") String authHeader,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "10") int size
     ) {
         String email = extractEmail(authHeader);
-        var documents = documentService.getUserDocuments(email, page, size);
-        return ResponseEntity.ok(documents);
+        return ResponseEntity.ok(documentService.getUserDocuments(email, page, size));
     }
 
     @GetMapping("/{documentId}")
@@ -65,8 +64,7 @@ public class DocumentController {
             @PathVariable String documentId
     ) {
         String email = extractEmail(authHeader);
-        DocumentResponse response = documentService.getDocumentById(email, documentId);
-        return ResponseEntity.ok(response);
+        return ResponseEntity.ok(documentService.getDocumentById(email, documentId));
     }
 
     @GetMapping("/{documentId}/status")
@@ -75,8 +73,46 @@ public class DocumentController {
             @PathVariable String documentId
     ) {
         String email = extractEmail(authHeader);
-        DocumentResponse response = documentService.getDocumentStatus(email, documentId);
-        return ResponseEntity.ok(response);
+        return ResponseEntity.ok(documentService.getDocumentStatus(email, documentId));
+    }
+
+    @DeleteMapping("/{documentId}")
+    public ResponseEntity<Void> deleteDocument(
+            @RequestHeader("Authorization") String authHeader,
+            @PathVariable String documentId
+    ) {
+        String email = extractEmail(authHeader);
+        documentService.deleteDocument(email, documentId);
+        return ResponseEntity.noContent().build();
+    }
+
+    @GetMapping("/{documentId}/download")
+    public ResponseEntity<Map<String, String>> downloadDocument(
+            @RequestHeader("Authorization") String authHeader,
+            @PathVariable String documentId
+    ) {
+        String email = extractEmail(authHeader);
+        String downloadUrl = documentService.getDownloadUrl(email, documentId);
+        return ResponseEntity.ok(Map.of("downloadUrl", downloadUrl));
+    }
+
+    @PostMapping("/{documentId}/retry")
+    public ResponseEntity<Void> retryDocument(
+            @RequestHeader("Authorization") String authHeader,
+            @PathVariable String documentId
+    ) {
+        String email = extractEmail(authHeader);
+        documentService.retryDocument(email, documentId);
+        return ResponseEntity.ok().build();
+    }
+
+    @GetMapping("/{documentId}/result")
+    public ResponseEntity<DocumentResultResponse> getDocumentResult(
+            @RequestHeader("Authorization") String authHeader,
+            @PathVariable String documentId
+    ) {
+        String email = extractEmail(authHeader);
+        return ResponseEntity.ok(documentService.getDocumentResult(email, documentId));
     }
 
     private String extractEmail(String authHeader) {

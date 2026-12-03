@@ -1,10 +1,14 @@
 package com.documentprocessor.service;
 
+import com.documentprocessor.dto.DashboardStats;
 import com.documentprocessor.dto.DocumentResponse;
+import com.documentprocessor.dto.DocumentResultResponse;
 import com.documentprocessor.dto.UploadUrlResponse;
 import com.documentprocessor.entity.Document;
+import com.documentprocessor.entity.DocumentResult;
 import com.documentprocessor.entity.User;
 import com.documentprocessor.repository.DocumentRepository;
+import com.documentprocessor.repository.DocumentResultRepository;
 import com.documentprocessor.repository.UserRepository;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.domain.Page;
@@ -16,12 +20,14 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.security.SecureRandom;
 import java.time.LocalDateTime;
+import java.util.List;
 import java.util.UUID;
 
 @Service
 public class DocumentService {
 
     private final DocumentRepository documentRepository;
+    private final DocumentResultRepository documentResultRepository;
     private final UserRepository userRepository;
     private final S3Service s3Service;
 
@@ -31,9 +37,11 @@ public class DocumentService {
     private final SecureRandom secureRandom = new SecureRandom();
 
     public DocumentService(DocumentRepository documentRepository,
+                           DocumentResultRepository documentResultRepository,
                            UserRepository userRepository,
                            S3Service s3Service) {
         this.documentRepository = documentRepository;
+        this.documentResultRepository = documentResultRepository;
         this.userRepository = userRepository;
         this.s3Service = s3Service;
     }
@@ -120,11 +128,108 @@ public class DocumentService {
         Document document = documentRepository.findByDocumentId(documentId)
                 .orElseThrow(() -> new RuntimeException("Document not found"));
 
-        if (!document.getUser().getId().equals(user.getId())) {
+        if (!document.getUser().getId().equals(user.getId()) && !user.isAdmin()) {
             throw new RuntimeException("Access denied");
         }
 
         return mapToResponse(document);
+    }
+
+    @Transactional
+    public void deleteDocument(String email, String documentId) {
+        User user = getCurrentUser(email);
+        Document document = documentRepository.findByDocumentId(documentId)
+                .orElseThrow(() -> new RuntimeException("Document not found"));
+
+        if (!document.getUser().getId().equals(user.getId()) && !user.isAdmin()) {
+            throw new RuntimeException("Access denied");
+        }
+
+        if (s3Service.objectExists(document.getS3Key())) {
+            s3Service.deleteObject(document.getS3Key());
+        }
+
+        documentResultRepository.deleteByDocumentId(document.getId());
+        documentRepository.delete(document);
+    }
+
+    @Transactional(readOnly = true)
+    public String getDownloadUrl(String email, String documentId) {
+        User user = getCurrentUser(email);
+        Document document = documentRepository.findByDocumentId(documentId)
+                .orElseThrow(() -> new RuntimeException("Document not found"));
+
+        if (!document.getUser().getId().equals(user.getId()) && !user.isAdmin()) {
+            throw new RuntimeException("Access denied");
+        }
+
+        return s3Service.generatePresignedGetUrl(document.getS3Key()).url().toString();
+    }
+
+    @Transactional
+    public void retryDocument(String email, String documentId) {
+        User user = getCurrentUser(email);
+        Document document = documentRepository.findByDocumentId(documentId)
+                .orElseThrow(() -> new RuntimeException("Document not found"));
+
+        if (!document.getUser().getId().equals(user.getId()) && !user.isAdmin()) {
+            throw new RuntimeException("Access denied");
+        }
+
+        if (document.getStatus() != Document.Status.FAILED) {
+            throw new RuntimeException("Only failed documents can be retried");
+        }
+
+        document.setStatus(Document.Status.PENDING);
+        document.setErrorMessage(null);
+        document.setTextractJobId(null);
+        document.setRetryCount(document.getRetryCount() + 1);
+        documentRepository.save(document);
+    }
+
+    @Transactional(readOnly = true)
+    public DocumentResultResponse getDocumentResult(String email, String documentId) {
+        User user = getCurrentUser(email);
+        Document document = documentRepository.findByDocumentId(documentId)
+                .orElseThrow(() -> new RuntimeException("Document not found"));
+
+        if (!document.getUser().getId().equals(user.getId()) && !user.isAdmin()) {
+            throw new RuntimeException("Access denied");
+        }
+
+        DocumentResult result = documentResultRepository.findByDocumentId(document.getId())
+                .orElseThrow(() -> new RuntimeException("Extraction result not available yet"));
+
+        return new DocumentResultResponse(
+                result.getId(),
+                document.getDocumentId(),
+                result.getExtractedText(),
+                result.getExtractionMetadata(),
+                result.getCreatedAt()
+        );
+    }
+
+    @Transactional(readOnly = true)
+    public DashboardStats getUserDashboardStats(String email) {
+        User user = getCurrentUser(email);
+        long userId = user.getId();
+        return new DashboardStats(
+                1L,
+                documentRepository.countByUserId(userId),
+                documentRepository.countByUserIdAndStatus(userId, Document.Status.PENDING),
+                documentRepository.countByUserIdAndStatus(userId, Document.Status.PROCESSING),
+                documentRepository.countByUserIdAndStatus(userId, Document.Status.COMPLETED),
+                documentRepository.countByUserIdAndStatus(userId, Document.Status.FAILED)
+        );
+    }
+
+    @Transactional(readOnly = true)
+    public List<DocumentResponse> getRecentUserDocuments(String email) {
+        User user = getCurrentUser(email);
+        return documentRepository.findTop10ByUserIdOrderByUploadedAtDesc(user.getId())
+                .stream()
+                .map(this::mapToResponse)
+                .toList();
     }
 
     private User getCurrentUser(String email) {
@@ -136,7 +241,7 @@ public class DocumentService {
         if (document == null) {
             return null;
         }
-        DocumentResponse response = new DocumentResponse(
+        return new DocumentResponse(
                 document.getId(),
                 document.getDocumentId(),
                 document.getFileName(),
@@ -153,7 +258,5 @@ public class DocumentService {
                 document.getCreatedAt(),
                 document.getUpdatedAt()
         );
-
-        return response;
     }
 }

@@ -1,34 +1,53 @@
 package com.documentprocessor.service;
 
+import com.documentprocessor.dto.DashboardStats;
 import com.documentprocessor.dto.DocumentResponse;
+import com.documentprocessor.dto.UserSummaryResponse;
 import com.documentprocessor.entity.Document;
 import com.documentprocessor.repository.DocumentRepository;
+import com.documentprocessor.repository.UserRepository;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+
+import java.util.List;
 
 @Service
 public class AdminService {
 
     private final DocumentRepository documentRepository;
+    private final UserRepository userRepository;
 
-    public AdminService(DocumentRepository documentRepository) {
+    public AdminService(DocumentRepository documentRepository, UserRepository userRepository) {
         this.documentRepository = documentRepository;
+        this.userRepository = userRepository;
+    }
+
+    @Transactional(readOnly = true)
+    public List<UserSummaryResponse> getAllUsers() {
+        return userRepository.findAll()
+                .stream()
+                .map(u -> new UserSummaryResponse(u.getId(), u.getName(), u.getEmail(), u.getRole()))
+                .toList();
     }
 
     @Transactional(readOnly = true)
     public Page<DocumentResponse> getAllDocuments(int page, int size,
-                                                   Document.Status status,
-                                                   String fileType) {
-        Pageable pageable = PageRequest.of(page, size);
+                                                  Document.Status status,
+                                                  String fileType) {
+        Pageable pageable = PageRequest.of(page, size, Sort.by("uploadedAt").descending());
         Page<Document> documents;
 
-        if (status != null && fileType != null) {
-            documents = documentRepository.findAll(pageable);
+        boolean hasFileType = fileType != null && !fileType.isBlank();
+        if (status != null && hasFileType) {
+            documents = documentRepository.findByStatusAndFileTypeContainingIgnoreCase(status, fileType, pageable);
         } else if (status != null) {
             documents = documentRepository.findByStatus(status, pageable);
+        } else if (hasFileType) {
+            documents = documentRepository.findByFileTypeContainingIgnoreCase(fileType, pageable);
         } else {
             documents = documentRepository.findAll(pageable);
         }
@@ -38,7 +57,7 @@ public class AdminService {
 
     @Transactional(readOnly = true)
     public Page<DocumentResponse> getFailedDocuments(int page, int size) {
-        Pageable pageable = PageRequest.of(page, size);
+        Pageable pageable = PageRequest.of(page, size, Sort.by("uploadedAt").descending());
         Page<Document> documents = documentRepository.findByStatus(Document.Status.FAILED, pageable);
         return documents.map(this::mapToResponse);
     }
@@ -51,27 +70,36 @@ public class AdminService {
     }
 
     @Transactional
-    public void retryDocument(Long documentId) {
-        Document document = documentRepository.findById(documentId)
-                .orElseThrow(() -> new RuntimeException("Document not found"));
+    public void retryDocument(String idOrDocumentId) {
+        Document document = findByIdOrDocumentId(idOrDocumentId);
 
         if (document.getStatus() != Document.Status.FAILED) {
             throw new RuntimeException("Only failed documents can be retried");
         }
 
-        // Reset for retry
         document.setStatus(Document.Status.PENDING);
         document.setErrorMessage(null);
         document.setTextractJobId(null);
         document.setRetryCount(document.getRetryCount() + 1);
         documentRepository.save(document);
+    }
 
-        // Note: Actual retry would need to enqueue a new SQS message
-        // This would require access to SQS service or additional message sending infrastructure
+    private Document findByIdOrDocumentId(String idOrDocumentId) {
+        return documentRepository.findByDocumentId(idOrDocumentId)
+                .orElseGet(() -> {
+                    try {
+                        Long id = Long.parseLong(idOrDocumentId);
+                        return documentRepository.findById(id)
+                                .orElseThrow(() -> new RuntimeException("Document not found"));
+                    } catch (NumberFormatException ex) {
+                        throw new RuntimeException("Document not found");
+                    }
+                });
     }
 
     @Transactional(readOnly = true)
     public DashboardStats getDashboardStats() {
+        long totalUsers = userRepository.count();
         long totalDocuments = documentRepository.count();
         long pendingDocuments = documentRepository.countByStatus(Document.Status.PENDING);
         long processingDocuments = documentRepository.countByStatus(Document.Status.PROCESSING);
@@ -79,6 +107,7 @@ public class AdminService {
         long failedDocuments = documentRepository.countByStatus(Document.Status.FAILED);
 
         return new DashboardStats(
+                totalUsers,
                 totalDocuments,
                 pendingDocuments,
                 processingDocuments,
@@ -91,7 +120,7 @@ public class AdminService {
         if (document == null) {
             return null;
         }
-        DocumentResponse response = new DocumentResponse(
+        return new DocumentResponse(
                 document.getId(),
                 document.getDocumentId(),
                 document.getFileName(),
@@ -108,15 +137,5 @@ public class AdminService {
                 document.getCreatedAt(),
                 document.getUpdatedAt()
         );
-
-        return response;
     }
-
-    public record DashboardStats(
-            long totalDocuments,
-            long pendingDocuments,
-            long processingDocuments,
-            long completedDocuments,
-            long failedDocuments
-    ) {}
 }

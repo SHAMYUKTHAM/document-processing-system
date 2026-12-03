@@ -3,6 +3,7 @@ package com.documentprocessor.controller;
 import com.documentprocessor.dto.AuthResponse;
 import com.documentprocessor.dto.LoginRequest;
 import com.documentprocessor.dto.RegisterRequest;
+import com.documentprocessor.security.JwtService;
 import com.documentprocessor.service.AuthService;
 import jakarta.validation.Valid;
 import org.springframework.http.ResponseEntity;
@@ -13,9 +14,11 @@ import org.springframework.web.bind.annotation.*;
 public class AuthController {
 
     private final AuthService authService;
+    private final JwtService jwtService;
 
-    public AuthController(AuthService authService) {
+    public AuthController(AuthService authService, JwtService jwtService) {
         this.authService = authService;
+        this.jwtService = jwtService;
     }
 
     @PostMapping("/register")
@@ -39,7 +42,8 @@ public class AuthController {
 
     private String extractEmail(String authHeader) {
         if (authHeader != null && authHeader.startsWith("Bearer ")) {
-            return authHeader.substring(7);
+            String token = authHeader.substring(7);
+            return jwtService.extractEmail(token);
         }
         throw new RuntimeException("Invalid authorization header");
     }

@@ -1,7 +1,6 @@
 package com.documentprocessor.entity;
 
 import jakarta.persistence.*;
-import lombok.*;
 import org.hibernate.annotations.CreationTimestamp;
 import org.hibernate.annotations.UpdateTimestamp;
 
@@ -9,19 +8,14 @@ import java.time.LocalDateTime;
 
 @Entity
 @Table(name = "documents", indexes = {
-        @Index(name = "idx_documents_document_id", columnList = "documentId"),
-        @Index(name = "idx_documents_user_id", columnList = "userId"),
+        @Index(name = "idx_documents_document_id", columnList = "document_id"),
+        @Index(name = "idx_documents_user_id", columnList = "user_id"),
         @Index(name = "idx_documents_status", columnList = "status"),
-        @Index(name = "idx_documents_uploaded_at", columnList = "uploadedAt DESC"),
-        @Index(name = "idx_documents_file_type", columnList = "fileType"),
-        @Index(name = "idx_documents_retry_count", columnList = "retryCount"),
-        @Index(name = "idx_documents_textract_job_id", columnList = "textractJobId")
+        @Index(name = "idx_documents_uploaded_at", columnList = "uploaded_at DESC"),
+        @Index(name = "idx_documents_file_type", columnList = "file_type"),
+        @Index(name = "idx_documents_retry_count", columnList = "retry_count"),
+        @Index(name = "idx_documents_textract_job_id", columnList = "textract_job_id")
 })
-@Getter
-@Setter
-@NoArgsConstructor
-@AllArgsConstructor
-@Builder
 public class Document {
 
     @Id
@@ -77,6 +71,83 @@ public class Document {
     @Column(name = "updated_at")
     private LocalDateTime updatedAt;
 
+    public Document() {
+    }
+
+    public Document(Long id, String documentId, User user, String fileName, String fileType, Long fileSize,
+                    String s3Bucket, String s3Key, Status status, String errorMessage, Integer retryCount,
+                    String textractJobId, LocalDateTime uploadedAt, LocalDateTime processedAt,
+                    LocalDateTime createdAt, LocalDateTime updatedAt) {
+        this.id = id;
+        this.documentId = documentId;
+        this.user = user;
+        this.fileName = fileName;
+        this.fileType = fileType;
+        this.fileSize = fileSize;
+        this.s3Bucket = s3Bucket;
+        this.s3Key = s3Key;
+        this.status = status;
+        this.errorMessage = errorMessage;
+        this.retryCount = retryCount != null ? retryCount : 0;
+        this.textractJobId = textractJobId;
+        this.uploadedAt = uploadedAt;
+        this.processedAt = processedAt;
+        this.createdAt = createdAt;
+        this.updatedAt = updatedAt;
+    }
+
+    public static Builder builder() {
+        return new Builder();
+    }
+
+    public Long getId() { return id; }
+    public void setId(Long id) { this.id = id; }
+
+    public String getDocumentId() { return documentId; }
+    public void setDocumentId(String documentId) { this.documentId = documentId; }
+
+    public User getUser() { return user; }
+    public void setUser(User user) { this.user = user; }
+
+    public String getFileName() { return fileName; }
+    public void setFileName(String fileName) { this.fileName = fileName; }
+
+    public String getFileType() { return fileType; }
+    public void setFileType(String fileType) { this.fileType = fileType; }
+
+    public Long getFileSize() { return fileSize; }
+    public void setFileSize(Long fileSize) { this.fileSize = fileSize; }
+
+    public String getS3Bucket() { return s3Bucket; }
+    public void setS3Bucket(String s3Bucket) { this.s3Bucket = s3Bucket; }
+
+    public String getS3Key() { return s3Key; }
+    public void setS3Key(String s3Key) { this.s3Key = s3Key; }
+
+    public Status getStatus() { return status; }
+    public void setStatus(Status status) { this.status = status; }
+
+    public String getErrorMessage() { return errorMessage; }
+    public void setErrorMessage(String errorMessage) { this.errorMessage = errorMessage; }
+
+    public Integer getRetryCount() { return retryCount; }
+    public void setRetryCount(Integer retryCount) { this.retryCount = retryCount; }
+
+    public String getTextractJobId() { return textractJobId; }
+    public void setTextractJobId(String textractJobId) { this.textractJobId = textractJobId; }
+
+    public LocalDateTime getUploadedAt() { return uploadedAt; }
+    public void setUploadedAt(LocalDateTime uploadedAt) { this.uploadedAt = uploadedAt; }
+
+    public LocalDateTime getProcessedAt() { return processedAt; }
+    public void setProcessedAt(LocalDateTime processedAt) { this.processedAt = processedAt; }
+
+    public LocalDateTime getCreatedAt() { return createdAt; }
+    public void setCreatedAt(LocalDateTime createdAt) { this.createdAt = createdAt; }
+
+    public LocalDateTime getUpdatedAt() { return updatedAt; }
+    public void setUpdatedAt(LocalDateTime updatedAt) { this.updatedAt = updatedAt; }
+
     public enum Status {
         PENDING,
         PROCESSING,
@@ -86,5 +157,46 @@ public class Document {
 
     public boolean isProcessingReadyForTextract() {
         return status == Status.PROCESSING && textractJobId != null;
+    }
+
+    public static class Builder {
+        private Long id;
+        private String documentId;
+        private User user;
+        private String fileName;
+        private String fileType;
+        private Long fileSize;
+        private String s3Bucket;
+        private String s3Key;
+        private Status status;
+        private String errorMessage;
+        private Integer retryCount = 0;
+        private String textractJobId;
+        private LocalDateTime uploadedAt;
+        private LocalDateTime processedAt;
+        private LocalDateTime createdAt;
+        private LocalDateTime updatedAt;
+
+        public Builder id(Long id) { this.id = id; return this; }
+        public Builder documentId(String documentId) { this.documentId = documentId; return this; }
+        public Builder user(User user) { this.user = user; return this; }
+        public Builder fileName(String fileName) { this.fileName = fileName; return this; }
+        public Builder fileType(String fileType) { this.fileType = fileType; return this; }
+        public Builder fileSize(Long fileSize) { this.fileSize = fileSize; return this; }
+        public Builder s3Bucket(String s3Bucket) { this.s3Bucket = s3Bucket; return this; }
+        public Builder s3Key(String s3Key) { this.s3Key = s3Key; return this; }
+        public Builder status(Status status) { this.status = status; return this; }
+        public Builder errorMessage(String errorMessage) { this.errorMessage = errorMessage; return this; }
+        public Builder retryCount(Integer retryCount) { this.retryCount = retryCount; return this; }
+        public Builder textractJobId(String textractJobId) { this.textractJobId = textractJobId; return this; }
+        public Builder uploadedAt(LocalDateTime uploadedAt) { this.uploadedAt = uploadedAt; return this; }
+        public Builder processedAt(LocalDateTime processedAt) { this.processedAt = processedAt; return this; }
+        public Builder createdAt(LocalDateTime createdAt) { this.createdAt = createdAt; return this; }
+        public Builder updatedAt(LocalDateTime updatedAt) { this.updatedAt = updatedAt; return this; }
+
+        public Document build() {
+            return new Document(id, documentId, user, fileName, fileType, fileSize, s3Bucket, s3Key, status,
+                    errorMessage, retryCount, textractJobId, uploadedAt, processedAt, createdAt, updatedAt);
+        }
     }
 }

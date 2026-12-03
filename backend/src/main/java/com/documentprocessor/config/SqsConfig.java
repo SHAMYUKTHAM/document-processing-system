@@ -1,16 +1,15 @@
 package com.documentprocessor.config;
 
+import io.awspring.cloud.sqs.operations.SqsTemplate;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
-import org.springframework.cloud.aws.messaging.config.annotation.EnableSqs;
-import org.springframework.cloud.aws.messaging.core.QueueTemplate;
-import org.springframework.core.task.TaskExecutor;
-import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
-import software.amazon.awssdk.services.sqs.SqsClient;
+import software.amazon.awssdk.services.sqs.SqsAsyncClient;
+
+import java.util.concurrent.Executor;
+import java.util.concurrent.Executors;
 
 @Configuration
-@EnableSqs
 public class SqsConfig {
 
     @Value("${app.aws.sqs.processing-queue-url:}")
@@ -23,21 +22,15 @@ public class SqsConfig {
     private String dlqUrl;
 
     @Bean
-    public QueueTemplate queueTemplate(SqsClient sqsClient) {
-        QueueTemplate queueTemplate = new QueueTemplate();
-        queueTemplate.setSqsClient(sqsClient);
-        return queueTemplate;
+    public SqsTemplate sqsTemplate(SqsAsyncClient sqsAsyncClient) {
+        return SqsTemplate.builder()
+                .sqsAsyncClient(sqsAsyncClient)
+                .build();
     }
 
     @Bean
-    public TaskExecutor sqsTaskExecutor() {
-        ThreadPoolTaskExecutor executor = new ThreadPoolTaskExecutor();
-        executor.setCorePoolSize(5);
-        executor.setMaxPoolSize(10);
-        executor.setQueueCapacity(25);
-        executor.setThreadNamePrefix("sqs-processor-");
-        executor.initialize();
-        return executor;
+    public Executor sqsTaskExecutor() {
+        return Executors.newFixedThreadPool(5);
     }
 
     @Bean

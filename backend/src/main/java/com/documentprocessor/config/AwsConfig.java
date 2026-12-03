@@ -6,9 +6,11 @@ import org.springframework.context.annotation.Configuration;
 import software.amazon.awssdk.auth.credentials.DefaultCredentialsProvider;
 import software.amazon.awssdk.regions.Region;
 import software.amazon.awssdk.services.s3.S3Client;
-import software.amazon.awssdk.services.textract.TextractClient;
-import software.amazon.awssdk.services.sqs.SqsClient;
+import software.amazon.awssdk.services.s3.presigner.S3Presigner;
 import software.amazon.awssdk.services.sns.SnsClient;
+import software.amazon.awssdk.services.sqs.SqsAsyncClient;
+import software.amazon.awssdk.services.sqs.SqsClient;
+import software.amazon.awssdk.services.textract.TextractClient;
 
 @Configuration
 public class AwsConfig {
@@ -30,6 +32,14 @@ public class AwsConfig {
     }
 
     @Bean
+    public S3Presigner s3Presigner() {
+        return S3Presigner.builder()
+                .region(awsRegion())
+                .credentialsProvider(DefaultCredentialsProvider.create())
+                .build();
+    }
+
+    @Bean
     public TextractClient textractClient() {
         return TextractClient.builder()
                 .region(awsRegion())
@@ -40,6 +50,14 @@ public class AwsConfig {
     @Bean
     public SqsClient sqsClient() {
         return SqsClient.builder()
+                .region(awsRegion())
+                .credentialsProvider(DefaultCredentialsProvider.create())
+                .build();
+    }
+
+    @Bean
+    public SqsAsyncClient sqsAsyncClient() {
+        return SqsAsyncClient.builder()
                 .region(awsRegion())
                 .credentialsProvider(DefaultCredentialsProvider.create())
                 .build();

@@ -1,14 +1,15 @@
 package com.documentprocessor.controller;
 
 import com.documentprocessor.dto.DocumentResponse;
+import com.documentprocessor.dto.UserSummaryResponse;
 import com.documentprocessor.entity.Document.Status;
 import com.documentprocessor.service.AdminService;
 import org.springframework.data.domain.Page;
-import org.springframework.data.domain.PageRequest;
-import org.springframework.data.domain.Pageable;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
+
+import java.util.List;
 
 @RestController
 @RequestMapping("/api/v1/admin")
@@ -20,23 +21,27 @@ public class AdminController {
         this.adminService = adminService;
     }
 
-    @GetMapping("/dashboard")
+    @GetMapping("/users")
+    @PreAuthorize("hasRole('ADMIN')")
+    public ResponseEntity<List<UserSummaryResponse>> getAllUsers() {
+        return ResponseEntity.ok(adminService.getAllUsers());
+    }
+
+    @GetMapping({"/dashboard", "/statistics"})
     @PreAuthorize("hasRole('ADMIN')")
     public ResponseEntity<AdminService.DashboardStats> getDashboardStats() {
-        AdminService.DashboardStats stats = adminService.getDashboardStats();
-        return ResponseEntity.ok(stats);
+        return ResponseEntity.ok(adminService.getDashboardStats());
     }
 
     @GetMapping("/documents")
     @PreAuthorize("hasRole('ADMIN')")
     public ResponseEntity<Page<DocumentResponse>> getAllDocuments(
             @RequestParam(defaultValue = "0") int page,
-            @RequestParam(defaultValue = "10") int size,
+            @RequestParam(defaultValue = "50") int size,
             @RequestParam(required = false) Status status,
             @RequestParam(required = false) String fileType
     ) {
-        Page<DocumentResponse> documents = adminService.getAllDocuments(page, size, status, fileType);
-        return ResponseEntity.ok(documents);
+        return ResponseEntity.ok(adminService.getAllDocuments(page, size, status, fileType));
     }
 
     @GetMapping("/documents/failed")
@@ -45,20 +50,18 @@ public class AdminController {
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "10") int size
     ) {
-        Page<DocumentResponse> documents = adminService.getFailedDocuments(page, size);
-        return ResponseEntity.ok(documents);
+        return ResponseEntity.ok(adminService.getFailedDocuments(page, size));
     }
 
     @GetMapping("/documents/{id}")
     @PreAuthorize("hasRole('ADMIN')")
     public ResponseEntity<DocumentResponse> getDocumentById(@PathVariable Long id) {
-        DocumentResponse document = adminService.getDocumentById(id);
-        return ResponseEntity.ok(document);
+        return ResponseEntity.ok(adminService.getDocumentById(id));
     }
 
     @PostMapping("/documents/{id}/retry")
     @PreAuthorize("hasRole('ADMIN')")
-    public ResponseEntity<Void> retryFailedDocument(@PathVariable Long id) {
+    public ResponseEntity<Void> retryFailedDocument(@PathVariable String id) {
         adminService.retryDocument(id);
         return ResponseEntity.ok().build();
     }

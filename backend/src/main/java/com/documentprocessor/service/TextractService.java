@@ -1,5 +1,6 @@
 package com.documentprocessor.service;
 
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import software.amazon.awssdk.core.SdkBytes;
@@ -15,11 +16,29 @@ public class TextractService {
 
     private final TextractClient textractClient;
     private final String region;
+    private String snsTopicArn = "";
+    private String notificationRoleArn = "";
 
     public TextractService(TextractClient textractClient,
                            @Value("${app.aws.region:us-east-1}") String region) {
         this.textractClient = textractClient;
         this.region = region;
+    }
+
+    @Autowired
+    public TextractService(TextractClient textractClient,
+                           @Value("${app.aws.region:us-east-1}") String region,
+                           @Value("${app.aws.sns.textract-topic-arn:}") String snsTopicArn,
+                           @Value("${app.aws.textract.notification-role-arn:}") String notificationRoleArn) {
+        this.textractClient = textractClient;
+        this.region = region;
+        this.snsTopicArn = snsTopicArn != null ? snsTopicArn : "";
+        this.notificationRoleArn = notificationRoleArn != null ? notificationRoleArn : "";
+    }
+
+    public boolean isAsyncNotificationConfigured() {
+        return snsTopicArn != null && !snsTopicArn.isBlank()
+                && notificationRoleArn != null && !notificationRoleArn.isBlank();
     }
 
     public TextractResult extractTextFromImage(byte[] imageBytes, String mimeType) {
@@ -41,16 +60,22 @@ public class TextractService {
 
     public String startDocumentTextDetectionFromS3(String bucket, String key) {
         try {
-            StartDocumentTextDetectionRequest request = StartDocumentTextDetectionRequest.builder()
+            StartDocumentTextDetectionRequest.Builder requestBuilder = StartDocumentTextDetectionRequest.builder()
                     .documentLocation(DocumentLocation.builder()
                             .s3Object(S3Object.builder()
                                     .bucket(bucket)
                                     .name(key)
                                     .build())
-                            .build())
-                    .build();
+                            .build());
 
-            StartDocumentTextDetectionResponse response = textractClient.startDocumentTextDetection(request);
+            if (isAsyncNotificationConfigured()) {
+                requestBuilder.notificationChannel(NotificationChannel.builder()
+                        .snsTopicArn(snsTopicArn)
+                        .roleArn(notificationRoleArn)
+                        .build());
+            }
+
+            StartDocumentTextDetectionResponse response = textractClient.startDocumentTextDetection(requestBuilder.build());
             return response.jobId();
         } catch (SdkClientException e) {
             throw new RuntimeException("Failed to start async document text detection: " + e.getMessage(), e);

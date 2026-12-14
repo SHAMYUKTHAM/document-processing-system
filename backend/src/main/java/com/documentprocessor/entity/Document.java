@@ -15,7 +15,12 @@ import java.time.LocalDateTime;
         @Index(name = "idx_documents_file_type", columnList = "file_type"),
         @Index(name = "idx_documents_retry_count", columnList = "retry_count"),
         @Index(name = "idx_documents_textract_job_id", columnList = "textract_job_id"),
-        @Index(name = "idx_documents_detected_document_type", columnList = "detected_document_type")
+        @Index(name = "idx_documents_detected_document_type", columnList = "detected_document_type"),
+        @Index(name = "idx_documents_s3_key", columnList = "s3_key"),
+        @Index(name = "idx_documents_user_uploaded_at", columnList = "user_id, uploaded_at DESC"),
+        @Index(name = "idx_documents_user_status_uploaded_at", columnList = "user_id, status, uploaded_at DESC"),
+        @Index(name = "idx_documents_status_uploaded_at", columnList = "status, uploaded_at DESC"),
+        @Index(name = "idx_documents_detected_type_uploaded_at", columnList = "detected_document_type, uploaded_at DESC")
 })
 public class Document {
 
@@ -54,6 +59,18 @@ public class Document {
 
     @Column(name = "retry_count", nullable = false)
     private Integer retryCount = 0;
+
+    @Column(name = "processing_attempts", nullable = false, columnDefinition = "integer default 0")
+    private Integer processingAttempts = 0;
+
+    @Column(name = "last_processing_attempt_at")
+    private LocalDateTime lastProcessingAttemptAt;
+
+    @Column(name = "next_retry_at")
+    private LocalDateTime nextRetryAt;
+
+    @Column(name = "dlq_moved", nullable = false, columnDefinition = "boolean default false")
+    private Boolean dlqMoved = false;
 
     @Column(name = "textract_job_id")
     private String textractJobId;
@@ -162,6 +179,22 @@ public class Document {
     public Integer getRetryCount() { return retryCount; }
     public void setRetryCount(Integer retryCount) { this.retryCount = retryCount; }
 
+    public Integer getProcessingAttempts() { return processingAttempts != null ? processingAttempts : 0; }
+    public void setProcessingAttempts(Integer processingAttempts) {
+        this.processingAttempts = processingAttempts != null ? processingAttempts : 0;
+    }
+
+    public LocalDateTime getLastProcessingAttemptAt() { return lastProcessingAttemptAt; }
+    public void setLastProcessingAttemptAt(LocalDateTime lastProcessingAttemptAt) {
+        this.lastProcessingAttemptAt = lastProcessingAttemptAt;
+    }
+
+    public LocalDateTime getNextRetryAt() { return nextRetryAt; }
+    public void setNextRetryAt(LocalDateTime nextRetryAt) { this.nextRetryAt = nextRetryAt; }
+
+    public boolean isDlqMoved() { return Boolean.TRUE.equals(dlqMoved); }
+    public void setDlqMoved(Boolean dlqMoved) { this.dlqMoved = Boolean.TRUE.equals(dlqMoved); }
+
     public String getTextractJobId() { return textractJobId; }
     public void setTextractJobId(String textractJobId) { this.textractJobId = textractJobId; }
 
@@ -188,6 +221,12 @@ public class Document {
         }
         if (this.retryCount == null) {
             this.retryCount = 0;
+        }
+        if (this.processingAttempts == null) {
+            this.processingAttempts = 0;
+        }
+        if (this.dlqMoved == null) {
+            this.dlqMoved = false;
         }
     }
 
@@ -226,6 +265,10 @@ public class Document {
         private Status status;
         private String errorMessage;
         private Integer retryCount = 0;
+        private Integer processingAttempts = 0;
+        private LocalDateTime lastProcessingAttemptAt;
+        private LocalDateTime nextRetryAt;
+        private Boolean dlqMoved = false;
         private String textractJobId;
         private DocumentType requestedDocumentType = DocumentType.AUTO;
         private DocumentType detectedDocumentType;
@@ -246,6 +289,19 @@ public class Document {
         public Builder status(Status status) { this.status = status; return this; }
         public Builder errorMessage(String errorMessage) { this.errorMessage = errorMessage; return this; }
         public Builder retryCount(Integer retryCount) { this.retryCount = retryCount; return this; }
+        public Builder processingAttempts(Integer processingAttempts) {
+            this.processingAttempts = processingAttempts != null ? processingAttempts : 0;
+            return this;
+        }
+        public Builder lastProcessingAttemptAt(LocalDateTime lastProcessingAttemptAt) {
+            this.lastProcessingAttemptAt = lastProcessingAttemptAt;
+            return this;
+        }
+        public Builder nextRetryAt(LocalDateTime nextRetryAt) { this.nextRetryAt = nextRetryAt; return this; }
+        public Builder dlqMoved(Boolean dlqMoved) {
+            this.dlqMoved = Boolean.TRUE.equals(dlqMoved);
+            return this;
+        }
         public Builder textractJobId(String textractJobId) { this.textractJobId = textractJobId; return this; }
         public Builder requestedDocumentType(DocumentType requestedDocumentType) {
             this.requestedDocumentType = requestedDocumentType != null ? requestedDocumentType : DocumentType.AUTO;
@@ -265,9 +321,14 @@ public class Document {
         public Builder updatedAt(LocalDateTime updatedAt) { this.updatedAt = updatedAt; return this; }
 
         public Document build() {
-            return new Document(id, documentId, user, fileName, fileType, fileSize, s3Bucket, s3Key, status,
+            Document doc = new Document(id, documentId, user, fileName, fileType, fileSize, s3Bucket, s3Key, status,
                     errorMessage, retryCount, textractJobId, requestedDocumentType, detectedDocumentType,
                     classificationConfidence, uploadedAt, processedAt, createdAt, updatedAt);
+            doc.setProcessingAttempts(processingAttempts);
+            doc.setLastProcessingAttemptAt(lastProcessingAttemptAt);
+            doc.setNextRetryAt(nextRetryAt);
+            doc.setDlqMoved(dlqMoved);
+            return doc;
         }
     }
 }

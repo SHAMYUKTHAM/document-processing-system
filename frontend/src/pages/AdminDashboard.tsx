@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback } from 'react'
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from 'recharts'
 import { adminApi } from '../api'
 import type { DocumentResponse } from '../api'
-import type { User } from '../types'
+import type { AdminMonitoringResponse, User } from '../types'
 import { useTheme } from '../hooks/useTheme'
 
 interface AdminStatsState {
@@ -12,6 +12,12 @@ interface AdminStatsState {
   processingDocuments: number
   completedDocuments: number
   failedDocuments: number
+}
+
+const formatTimestamp = (value?: string | null): string => {
+  if (!value) return '—'
+  const date = new Date(value)
+  return Number.isNaN(date.getTime()) ? '—' : date.toLocaleString()
 }
 
 export const AdminDashboard = () => {
@@ -26,18 +32,21 @@ export const AdminDashboard = () => {
     completedDocuments: 0,
     failedDocuments: 0,
   })
+  const [monitoring, setMonitoring] = useState<AdminMonitoringResponse | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
 
   const loadAdminData = useCallback(async () => {
     try {
-      const [usersRes, docsRes, statsRes] = await Promise.all([
+      const [usersRes, docsRes, statsRes, monitoringRes] = await Promise.all([
         adminApi.getUsers(),
         adminApi.getAllDocuments(),
         adminApi.getStatistics(),
+        adminApi.getMonitoringSnapshot().catch(() => null),
       ])
       setUsers(usersRes || [])
       setDocuments(docsRes || [])
+      setMonitoring(monitoringRes)
       setStats({
         totalUsers: statsRes?.totalUsers ?? usersRes?.length ?? 0,
         totalDocuments: statsRes?.totalDocuments ?? docsRes?.length ?? 0,
@@ -88,6 +97,11 @@ export const AdminDashboard = () => {
 
   const axisColor = isDark ? '#94a3b8' : '#64748b'
   const gridColor = isDark ? '#1e293b' : '#e2e8f0'
+  const failedDocs = documents.filter((d) => d.status === 'FAILED')
+  const dlqCount =
+    monitoring?.dlqCount ?? failedDocs.filter((d) => Boolean(d.dlqMoved)).length
+  const scheduledRetryCount =
+    monitoring?.scheduledRetryCount ?? failedDocs.filter((d) => Boolean(d.nextRetryAt)).length
 
   return (
     <div className="space-y-6">
@@ -96,7 +110,7 @@ export const AdminDashboard = () => {
           Admin Dashboard
         </h1>
         <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
-          System overview and management ({users.length} users)
+          System overview and operational pipeline health ({users.length} users)
         </p>
       </div>
 
@@ -106,7 +120,7 @@ export const AdminDashboard = () => {
         </div>
       )}
 
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
         <StatCard
           label="Total Users"
           value={stats.totalUsers}
@@ -120,12 +134,64 @@ export const AdminDashboard = () => {
           color="text-blue-600 bg-sky-50 dark:text-sky-400 dark:bg-sky-950/60"
         />
         <StatCard
-          label="Failed"
-          value={stats.failedDocuments}
+          label="Processing"
+          value={stats.processingDocuments}
+          icon="bi bi-cpu"
+          color="text-indigo-600 bg-indigo-50 dark:text-indigo-400 dark:bg-indigo-950/60"
+        />
+        <StatCard
+          label="Scheduled Retries"
+          value={scheduledRetryCount}
+          icon="bi bi-arrow-repeat"
+          color="text-amber-600 bg-amber-50 dark:text-amber-400 dark:bg-amber-950/60"
+        />
+        <StatCard
+          label="Failed / DLQ"
+          value={dlqCount > 0 ? dlqCount : stats.failedDocuments}
           icon="bi bi-x-circle"
           color="text-red-600 bg-red-50 dark:text-red-400 dark:bg-red-950/60"
         />
       </div>
+
+      {monitoring?.metrics && Object.keys(monitoring.metrics).length > 0 && (
+        <div className="bg-white dark:bg-slate-900 p-4 rounded-xl shadow-xs border border-slate-200 dark:border-slate-800">
+          <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-3">
+            Worker & Queue Counters (Current Node)
+          </h2>
+          <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-5 gap-3 text-xs">
+            <div className="rounded-lg bg-slate-50 dark:bg-slate-800/60 p-2.5">
+              <span className="text-slate-500 dark:text-slate-400 block">Upload Events</span>
+              <span className="font-semibold text-slate-900 dark:text-white">
+                {monitoring.metrics.uploadEventsReceived ?? 0}
+              </span>
+            </div>
+            <div className="rounded-lg bg-slate-50 dark:bg-slate-800/60 p-2.5">
+              <span className="text-slate-500 dark:text-slate-400 block">Events Rejected</span>
+              <span className="font-semibold text-slate-900 dark:text-white">
+                {monitoring.metrics.uploadEventsRejected ?? 0}
+              </span>
+            </div>
+            <div className="rounded-lg bg-slate-50 dark:bg-slate-800/60 p-2.5">
+              <span className="text-slate-500 dark:text-slate-400 block">Textract Started</span>
+              <span className="font-semibold text-slate-900 dark:text-white">
+                {monitoring.metrics.textractJobsStarted ?? 0}
+              </span>
+            </div>
+            <div className="rounded-lg bg-slate-50 dark:bg-slate-800/60 p-2.5">
+              <span className="text-slate-500 dark:text-slate-400 block">Retries Triggered</span>
+              <span className="font-semibold text-slate-900 dark:text-white">
+                {monitoring.metrics.retriesTriggered ?? 0}
+              </span>
+            </div>
+            <div className="rounded-lg bg-slate-50 dark:bg-slate-800/60 p-2.5">
+              <span className="text-slate-500 dark:text-slate-400 block">DLQ Messages</span>
+              <span className="font-semibold text-slate-900 dark:text-white">
+                {monitoring.metrics.dlqMessagesReceived ?? 0}
+              </span>
+            </div>
+          </div>
+        </div>
+      )}
 
       <div className="bg-white dark:bg-slate-900 p-6 rounded-xl shadow-xs border border-slate-200 dark:border-slate-800">
         <h2 className="text-base font-semibold text-slate-900 dark:text-white mb-4">
@@ -162,23 +228,26 @@ export const AdminDashboard = () => {
 
       <div className="bg-white dark:bg-slate-900 p-6 rounded-xl shadow-xs border border-slate-200 dark:border-slate-800">
         <h2 className="text-base font-semibold text-slate-900 dark:text-white mb-4">
-          Failed Documents
+          Failed & Attention Documents ({failedDocs.length})
         </h2>
         <div className="overflow-x-auto">
-          <table className="w-full text-left border-collapse min-w-[600px]">
+          <table className="w-full text-left border-collapse min-w-[780px]">
             <thead>
               <tr className="border-b border-slate-200 dark:border-slate-800">
                 <th className="pb-3 text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                  Document ID
+                  Document / Job ID
                 </th>
                 <th className="pb-3 text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
                   File Name
                 </th>
                 <th className="pb-3 text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                  Status / Flags
+                </th>
+                <th className="pb-3 text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
                   Error
                 </th>
                 <th className="pb-3 text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                  Retry Count
+                  Retries / Next Retry
                 </th>
                 <th className="pb-3 text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 text-right">
                   Action
@@ -186,21 +255,51 @@ export const AdminDashboard = () => {
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-              {documents
-                .filter((d) => d.status === 'FAILED')
-                .map((doc) => (
+              {failedDocs.length === 0 ? (
+                <tr>
+                  <td colSpan={6} className="py-6 text-center text-sm text-slate-500 dark:text-slate-400">
+                    No failed documents or DLQ items.
+                  </td>
+                </tr>
+              ) : (
+                failedDocs.map((doc) => (
                   <tr key={doc.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/50">
                     <td className="py-3 pr-3 text-xs font-mono text-slate-600 dark:text-slate-400">
-                      {doc.documentId}
+                      <div>{doc.documentId}</div>
+                      {doc.textractJobId && (
+                        <div className="text-[11px] text-slate-400 truncate max-w-[160px]" title={doc.textractJobId}>
+                          Job: {doc.textractJobId}
+                        </div>
+                      )}
                     </td>
                     <td className="py-3 pr-3 text-sm font-medium text-slate-900 dark:text-slate-100">
                       {doc.fileName}
                     </td>
-                    <td className="py-3 pr-3 text-xs text-slate-600 dark:text-slate-400">
+                    <td className="py-3 pr-3 text-xs space-y-1">
+                      <span className="inline-flex items-center px-2 py-0.5 rounded-full font-medium bg-red-100 text-red-700 dark:bg-red-950/60 dark:text-red-300">
+                        {doc.status}
+                      </span>
+                      {doc.dlqMoved && (
+                        <span className="ml-1.5 inline-flex items-center px-2 py-0.5 rounded-full font-medium bg-rose-100 text-rose-800 dark:bg-rose-950/70 dark:text-rose-300">
+                          DLQ
+                        </span>
+                      )}
+                      {doc.extractionStatus && (
+                        <span className="ml-1.5 inline-flex items-center px-2 py-0.5 rounded-full font-medium bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300">
+                          Ext: {doc.extractionStatus}
+                        </span>
+                      )}
+                    </td>
+                    <td className="py-3 pr-3 text-xs text-slate-600 dark:text-slate-400 max-w-[260px] break-words">
                       {doc.errorMessage || 'Unknown error'}
                     </td>
                     <td className="py-3 pr-3 text-xs text-slate-600 dark:text-slate-400">
-                      {doc.retryCount}
+                      <div>
+                        Retries: {doc.retryCount} · Attempts: {doc.processingAttempts ?? 0}
+                      </div>
+                      <div className="text-[11px] text-slate-400">
+                        Next: {formatTimestamp(doc.nextRetryAt)}
+                      </div>
                     </td>
                     <td className="py-3 text-right">
                       <button
@@ -212,7 +311,8 @@ export const AdminDashboard = () => {
                       </button>
                     </td>
                   </tr>
-                ))}
+                ))
+              )}
             </tbody>
           </table>
         </div>

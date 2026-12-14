@@ -31,6 +31,18 @@ export const Upload = () => {
   const addFiles = (incoming: File[]) => {
     const accepted: QueuedFile[] = []
     for (const file of incoming) {
+      const trimmedName = file.name.trim()
+      if (
+        !trimmedName ||
+        trimmedName.length > 255 ||
+        trimmedName.startsWith('.') ||
+        trimmedName.includes('..') ||
+        trimmedName.includes('/') ||
+        trimmedName.includes('\\')
+      ) {
+        toast.error('Invalid file name', `${file.name} contains invalid or unsupported characters.`)
+        continue
+      }
       if (!VALID_TYPES.includes(file.type)) {
         toast.error('File format is not supported', `${file.name} must be PDF, PNG, or JPG.`)
         continue

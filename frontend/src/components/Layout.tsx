@@ -78,6 +78,16 @@ export const Layout = () => {
       active: location.pathname === '/history',
       icon: <i className="bi bi-clock-history" />,
     },
+    ...(user?.role === 'ADMIN'
+      ? [
+          {
+            label: 'Admin Console',
+            href: '/admin',
+            active: location.pathname === '/admin',
+            icon: <i className="bi bi-shield-lock" />,
+          },
+        ]
+      : []),
     {
       label: 'Settings',
       href: '/settings',

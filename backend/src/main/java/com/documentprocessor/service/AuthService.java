@@ -4,12 +4,18 @@ import com.documentprocessor.dto.AuthResponse;
 import com.documentprocessor.dto.LoginRequest;
 import com.documentprocessor.dto.RegisterRequest;
 import com.documentprocessor.entity.User;
+import com.documentprocessor.exception.ConflictException;
+import com.documentprocessor.exception.ResourceNotFoundException;
 import com.documentprocessor.repository.UserRepository;
 import com.documentprocessor.security.JwtService;
+import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.security.core.userdetails.UserDetails;
 import org.springframework.security.core.userdetails.UserDetailsService;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.util.Locale;
 
 @Service
 public class AuthService implements UserDetailsService {
@@ -26,14 +32,12 @@ public class AuthService implements UserDetailsService {
         this.jwtService = jwtService;
     }
 
-    private UserDetailsService userDetailsService() {
-        return this::loadUserByUsername;
-    }
-
     @Override
+    @Transactional(readOnly = true)
     public UserDetails loadUserByUsername(String email) {
-        User user = userRepository.findByEmail(email)
-                .orElseThrow(() -> new RuntimeException("User not found"));
+        String normalizedEmail = normalizeEmail(email);
+        User user = userRepository.findByEmail(normalizedEmail)
+                .orElseThrow(() -> new ResourceNotFoundException("User not found"));
 
         return org.springframework.security.core.userdetails.User.builder()
                 .username(user.getEmail())
@@ -42,14 +46,20 @@ public class AuthService implements UserDetailsService {
                 .build();
     }
 
+    @Transactional
     public AuthResponse register(RegisterRequest request) {
-        if (userRepository.existsByEmail(request.email())) {
-            throw new RuntimeException("Email already registered");
+        String normalizedEmail = normalizeEmail(request.email());
+        String sanitizedName = request.name() == null ? "" : request.name().trim();
+        if (sanitizedName.length() < 2) {
+            throw new IllegalArgumentException("Name must be at least 2 non-whitespace characters");
+        }
+        if (userRepository.existsByEmail(normalizedEmail)) {
+            throw new ConflictException("Email already registered");
         }
 
         User user = User.builder()
-                .name(request.name())
-                .email(request.email())
+                .name(sanitizedName)
+                .email(normalizedEmail)
                 .passwordHash(passwordEncoder.encode(request.password()))
                 .role(User.Role.CUSTOMER)
                 .build();
@@ -67,11 +77,13 @@ public class AuthService implements UserDetailsService {
         );
     }
 
+    @Transactional(readOnly = true)
     public AuthResponse login(LoginRequest request) {
-        User user = userRepository.findByEmail(request.email())
-                .orElseThrow(() -> new RuntimeException("User not found"));
+        String normalizedEmail = normalizeEmail(request.email());
+        User user = userRepository.findByEmail(normalizedEmail)
+                .orElseThrow(() -> new BadCredentialsException("Invalid email or password"));
         if (!passwordEncoder.matches(request.password(), user.getPasswordHash())) {
-            throw new RuntimeException("Invalid credentials");
+            throw new BadCredentialsException("Invalid email or password");
         }
         String token = jwtService.generateToken(user);
         return new AuthResponse(
@@ -83,9 +95,11 @@ public class AuthService implements UserDetailsService {
         );
     }
 
+    @Transactional(readOnly = true)
     public AuthResponse getCurrentUser(String email) {
-        User user = userRepository.findByEmail(email)
-                .orElseThrow(() -> new RuntimeException("User not found"));
+        String normalizedEmail = normalizeEmail(email);
+        User user = userRepository.findByEmail(normalizedEmail)
+                .orElseThrow(() -> new ResourceNotFoundException("User not found"));
 
         return new AuthResponse(
                 null,
@@ -94,5 +108,12 @@ public class AuthService implements UserDetailsService {
                 user.getEmail(),
                 user.getRole()
         );
+    }
+
+    private String normalizeEmail(String email) {
+        if (email == null || email.isBlank()) {
+            throw new IllegalArgumentException("Email is required");
+        }
+        return email.trim().toLowerCase(Locale.ROOT);
     }
 }

@@ -1,11 +1,13 @@
 package com.documentprocessor.service;
 
+import com.documentprocessor.dto.AdminMonitoringResponse;
 import com.documentprocessor.dto.DashboardStats;
 import com.documentprocessor.dto.DocumentResponse;
 import com.documentprocessor.dto.DocumentResultResponse;
 import com.documentprocessor.dto.UserSummaryResponse;
 import com.documentprocessor.entity.Document;
 import com.documentprocessor.entity.DocumentType;
+import com.documentprocessor.exception.ResourceNotFoundException;
 import com.documentprocessor.repository.DocumentRepository;
 import com.documentprocessor.repository.UserRepository;
 import jakarta.persistence.criteria.Predicate;
@@ -21,6 +23,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Optional;
 
 @Service
 public class AdminService {
@@ -29,22 +32,35 @@ public class AdminService {
     private final UserRepository userRepository;
     private final DocumentService documentService;
     private final DocumentClassificationService classificationService;
+    private final ProcessingMetricsService metricsService;
 
     public AdminService(DocumentRepository documentRepository,
                         UserRepository userRepository,
                         DocumentService documentService) {
-        this(documentRepository, userRepository, documentService, new DocumentClassificationService());
+        this(documentRepository, userRepository, documentService,
+                new DocumentClassificationService(), Optional.empty());
+    }
+
+    public AdminService(DocumentRepository documentRepository,
+                        UserRepository userRepository,
+                        DocumentService documentService,
+                        DocumentClassificationService classificationService) {
+        this(documentRepository, userRepository, documentService, classificationService, Optional.empty());
     }
 
     @Autowired
     public AdminService(DocumentRepository documentRepository,
                         UserRepository userRepository,
                         DocumentService documentService,
-                        DocumentClassificationService classificationService) {
+                        DocumentClassificationService classificationService,
+                        Optional<ProcessingMetricsService> metricsService) {
         this.documentRepository = documentRepository;
         this.userRepository = userRepository;
         this.documentService = documentService;
         this.classificationService = classificationService;
+        this.metricsService = metricsService != null
+                ? metricsService.orElseGet(ProcessingMetricsService::new)
+                : new ProcessingMetricsService();
     }
 
     @Transactional(readOnly = true)
@@ -91,20 +107,20 @@ public class AdminService {
             return cb.and(predicates.toArray(Predicate[]::new));
         };
 
-        return documentRepository.findAll(spec, pageable).map(this::mapToResponse);
+        return documentService.mapPageToResponses(documentRepository.findAll(spec, pageable));
     }
 
     @Transactional(readOnly = true)
     public Page<DocumentResponse> getFailedDocuments(int page, int size) {
         Pageable pageable = PageRequest.of(page, size, Sort.by("uploadedAt").descending());
         Page<Document> documents = documentRepository.findByStatus(Document.Status.FAILED, pageable);
-        return documents.map(this::mapToResponse);
+        return documentService.mapPageToResponses(documents);
     }
 
     @Transactional(readOnly = true)
     public DocumentResponse getDocumentById(Long documentId) {
         Document document = documentRepository.findById(documentId)
-                .orElseThrow(() -> new RuntimeException("Document not found"));
+                .orElseThrow(() -> new ResourceNotFoundException("Document not found"));
         return mapToResponse(document);
     }
 
@@ -126,9 +142,9 @@ public class AdminService {
                     try {
                         Long id = Long.parseLong(idOrDocumentId);
                         return documentRepository.findById(id)
-                                .orElseThrow(() -> new RuntimeException("Document not found"));
+                                .orElseThrow(() -> new ResourceNotFoundException("Document not found"));
                     } catch (NumberFormatException ex) {
-                        throw new RuntimeException("Document not found");
+                        throw new ResourceNotFoundException("Document not found");
                     }
                 });
     }
@@ -152,37 +168,40 @@ public class AdminService {
         );
     }
 
+    @Transactional(readOnly = true)
+    public AdminMonitoringResponse getMonitoringSnapshot() {
+        long pendingCount = documentRepository.countByStatus(Document.Status.PENDING);
+        long processingCount = documentRepository.countByStatus(Document.Status.PROCESSING);
+        long completedCount = documentRepository.countByStatus(Document.Status.COMPLETED);
+        long failedCount = documentRepository.countByStatus(Document.Status.FAILED);
+
+        List<Document> failedDocs = documentRepository.findByStatus(
+                Document.Status.FAILED,
+                PageRequest.of(0, 50, Sort.by("updatedAt").descending())
+        ).getContent();
+
+        long dlqCount = failedDocs.stream().filter(Document::isDlqMoved).count();
+        long scheduledRetryCount = failedDocs.stream().filter(d -> d.getNextRetryAt() != null).count();
+
+        List<DocumentResponse> attention = documentService.mapToResponses(
+                failedDocs.stream().limit(20).toList());
+
+        return new AdminMonitoringResponse(
+                pendingCount,
+                processingCount,
+                completedCount,
+                failedCount,
+                dlqCount,
+                scheduledRetryCount,
+                metricsService.snapshot(),
+                attention
+        );
+    }
+
     private DocumentResponse mapToResponse(Document document) {
         if (document == null) {
             return null;
         }
-        var summary = classificationService.summarizePersisted(
-                document.getStatus(),
-                document.getRequestedDocumentType(),
-                document.getDetectedDocumentType(),
-                document.getClassificationConfidence()
-        );
-        return new DocumentResponse(
-                document.getId(),
-                document.getDocumentId(),
-                document.getFileName(),
-                document.getFileType(),
-                document.getFileSize(),
-                document.getS3Bucket(),
-                document.getS3Key(),
-                document.getStatus(),
-                document.getErrorMessage(),
-                document.getRetryCount(),
-                document.getTextractJobId(),
-                document.getUploadedAt(),
-                document.getProcessedAt(),
-                document.getCreatedAt(),
-                document.getUpdatedAt(),
-                document.getRequestedDocumentType(),
-                document.getDetectedDocumentType(),
-                document.getClassificationConfidence(),
-                summary.requiresManualReview(),
-                summary.classificationReason()
-        );
+        return documentService.mapToResponse(document);
     }
 }

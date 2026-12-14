@@ -2,6 +2,8 @@ package com.documentprocessor.dto;
 
 import com.documentprocessor.entity.Document.Status;
 import com.documentprocessor.entity.DocumentType;
+import com.documentprocessor.entity.ExtractionStatus;
+
 import java.time.LocalDateTime;
 
 public record DocumentResponse(
@@ -24,5 +26,10 @@ public record DocumentResponse(
         DocumentType detectedDocumentType,
         Double classificationConfidence,
         boolean requiresManualReview,
-        String classificationReason
+        String classificationReason,
+        Integer processingAttempts,
+        LocalDateTime lastProcessingAttemptAt,
+        LocalDateTime nextRetryAt,
+        boolean dlqMoved,
+        ExtractionStatus extractionStatus
 ) {}

@@ -1,5 +1,6 @@
 package com.documentprocessor.controller;
 
+import com.documentprocessor.dto.AdminMonitoringResponse;
 import com.documentprocessor.dto.DashboardStats;
 import com.documentprocessor.dto.DocumentResponse;
 import com.documentprocessor.dto.DocumentResultResponse;
@@ -17,6 +18,8 @@ import java.util.List;
 @RestController
 @RequestMapping("/api/v1/admin")
 public class AdminController {
+
+    private static final int MAX_PAGE_SIZE = 100;
 
     private final AdminService adminService;
 
@@ -45,7 +48,9 @@ public class AdminController {
             @RequestParam(required = false) String fileType,
             @RequestParam(required = false) DocumentType documentType
     ) {
-        return ResponseEntity.ok(adminService.getAllDocuments(page, size, status, fileType, documentType));
+        int safePage = Math.max(0, page);
+        int safeSize = Math.max(1, Math.min(size, MAX_PAGE_SIZE));
+        return ResponseEntity.ok(adminService.getAllDocuments(safePage, safeSize, status, fileType, documentType));
     }
 
     @GetMapping("/documents/failed")
@@ -54,7 +59,9 @@ public class AdminController {
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "10") int size
     ) {
-        return ResponseEntity.ok(adminService.getFailedDocuments(page, size));
+        int safePage = Math.max(0, page);
+        int safeSize = Math.max(1, Math.min(size, MAX_PAGE_SIZE));
+        return ResponseEntity.ok(adminService.getFailedDocuments(safePage, safeSize));
     }
 
     @GetMapping("/documents/{id}")
@@ -74,5 +81,11 @@ public class AdminController {
     public ResponseEntity<Void> retryFailedDocument(@PathVariable String id) {
         adminService.retryDocument(id);
         return ResponseEntity.ok().build();
+    }
+
+    @GetMapping("/monitoring")
+    @PreAuthorize("hasRole('ADMIN')")
+    public ResponseEntity<AdminMonitoringResponse> getMonitoringSnapshot() {
+        return ResponseEntity.ok(adminService.getMonitoringSnapshot());
     }
 }

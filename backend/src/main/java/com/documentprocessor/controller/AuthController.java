@@ -7,6 +7,8 @@ import com.documentprocessor.security.JwtService;
 import com.documentprocessor.service.AuthService;
 import jakarta.validation.Valid;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.authentication.BadCredentialsException;
+import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
 
 @RestController
@@ -14,11 +16,9 @@ import org.springframework.web.bind.annotation.*;
 public class AuthController {
 
     private final AuthService authService;
-    private final JwtService jwtService;
 
-    public AuthController(AuthService authService, JwtService jwtService) {
+    public AuthController(AuthService authService, JwtService ignoredJwtService) {
         this.authService = authService;
-        this.jwtService = jwtService;
     }
 
     @PostMapping("/register")
@@ -34,17 +34,13 @@ public class AuthController {
     }
 
     @GetMapping("/me")
-    public ResponseEntity<AuthResponse> getCurrentUser(@RequestHeader("Authorization") String authHeader) {
-        String email = extractEmail(authHeader);
-        AuthResponse response = authService.getCurrentUser(email);
-        return ResponseEntity.ok(response);
-    }
-
-    private String extractEmail(String authHeader) {
-        if (authHeader != null && authHeader.startsWith("Bearer ")) {
-            String token = authHeader.substring(7);
-            return jwtService.extractEmail(token);
+    public ResponseEntity<AuthResponse> getCurrentUser(Authentication authentication) {
+        if (authentication == null
+                || !authentication.isAuthenticated()
+                || "anonymousUser".equals(authentication.getPrincipal())) {
+            throw new BadCredentialsException("Authentication required");
         }
-        throw new RuntimeException("Invalid authorization header");
+        AuthResponse response = authService.getCurrentUser(authentication.getName());
+        return ResponseEntity.ok(response);
     }
 }

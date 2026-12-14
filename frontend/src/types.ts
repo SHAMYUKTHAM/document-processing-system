@@ -37,6 +37,22 @@ export interface Document {
   classificationConfidence?: number | null;
   requiresManualReview?: boolean;
   classificationReason?: string | null;
+  processingAttempts?: number;
+  lastProcessingAttemptAt?: string | null;
+  nextRetryAt?: string | null;
+  dlqMoved?: boolean;
+  extractionStatus?: ExtractionStatus | null;
+}
+
+export interface AdminMonitoringResponse {
+  pendingCount: number;
+  processingCount: number;
+  completedCount: number;
+  failedCount: number;
+  dlqCount: number;
+  scheduledRetryCount: number;
+  metrics: Record<string, number>;
+  attentionDocuments: Document[];
 }
 
 export interface DashboardStats {

@@ -16,10 +16,24 @@ import { ThemeProvider } from './hooks/useTheme'
 import { ToastProvider } from './hooks/useToast'
 
 const ProtectedRoute = ({ children }: { children: ReactNode }) => {
-  const { isAuthenticated } = useAuth()
+  const { isAuthenticated, authReady } = useAuth()
+  if (!authReady) {
+    return null
+  }
   const hasToken = isAuthenticated || Boolean(localStorage.getItem('authToken'))
   if (!hasToken) {
     return <Navigate to="/login" replace />
+  }
+  return <>{children}</>
+}
+
+const AdminRoute = ({ children }: { children: ReactNode }) => {
+  const { user, authReady } = useAuth()
+  if (!authReady) {
+    return null
+  }
+  if (user?.role !== 'ADMIN') {
+    return <Navigate to="/dashboard" replace />
   }
   return <>{children}</>
 }
@@ -47,7 +61,14 @@ export default function App() {
                 <Route path="/documents/:documentId" element={<DocumentDetail />} />
                 <Route path="/history" element={<History />} />
                 <Route path="/settings" element={<Settings />} />
-                <Route path="/admin" element={<AdminDashboard />} />
+                <Route
+                  path="/admin"
+                  element={
+                    <AdminRoute>
+                      <AdminDashboard />
+                    </AdminRoute>
+                  }
+                />
               </Route>
               <Route path="*" element={<Navigate to="/" replace />} />
             </Routes>

@@ -30,19 +30,42 @@ spring:
         format_sql: true
 
 app:
+  security:
+    rate-limit:
+      enabled: ${SECURITY_RATE_LIMIT_ENABLED:true}
+      auth-requests-per-minute: ${SECURITY_AUTH_RATE_LIMIT_PER_MIN:30}
+      upload-requests-per-minute: ${SECURITY_UPLOAD_RATE_LIMIT_PER_MIN:60}
   jwt:
     secret: ${JWT_SECRET:mySecretKeyForSigningTokensAtLeast256CharactersLongForHS256AlgorithmUsedForJWTTokenGeneration}
     expirationMs: 86400000
   aws:
     region: ${AWS_REGION:us-east-1}
     s3:
-      bucket: ${S3_BUCKET:document-processing-bucket}
+      bucket: ${AWS_S3_BUCKET:${S3_BUCKET:document-processing-bucket}}
+      presign-expiration-minutes: ${AWS_S3_PRESIGN_EXPIRATION_MINUTES:15}
+      strict-validation: ${AWS_S3_STRICT_VALIDATION:true}
     sqs:
-      processing-queue-url: ${SQS_PROCESSING_QUEUE_URL:https://sqs.us-east-1.amazonaws.com/123456789012/document-processing-queue}
-      completion-queue-url: ${SQS_COMPLETION_QUEUE_URL:https://sqs.us-east-1.amazonaws.com/123456789012/document-completion-queue}
-      dlq-url: ${SQS_DLQ_URL:https://sqs.us-east-1.amazonaws.com/123456789012/document-processing-dlq}
+      listener:
+        enabled: ${AWS_SQS_LISTENER_ENABLED:true}
+      processing-queue-url: ${AWS_SQS_UPLOAD_QUEUE_URL:${SQS_PROCESSING_QUEUE_URL:}}
+      completion-queue-url: ${AWS_SQS_TEXTRACT_COMPLETION_QUEUE_URL:${SQS_COMPLETION_QUEUE_URL:}}
+      dlq-url: ${AWS_SQS_UPLOAD_DLQ_URL:${SQS_DLQ_URL:}}
+      completion-dlq-url: ${AWS_SQS_TEXTRACT_COMPLETION_DLQ_URL:}
+      visibility-timeout-seconds: ${AWS_SQS_VISIBILITY_TIMEOUT_SECONDS:60}
+      message-retention-seconds: ${AWS_SQS_RETENTION_SECONDS:345600}
+      max-receive-count: ${AWS_SQS_MAX_RECEIVE_COUNT:3}
+      wait-time-seconds: ${AWS_SQS_LONG_POLL_SECONDS:20}
+      max-messages-per-poll: ${AWS_SQS_BATCH_SIZE:5}
+      max-concurrent-messages: ${AWS_SQS_CONCURRENCY:5}
     sns:
-      textract-topic-arn: ${SNS_TEXTRACT_TOPIC_ARN:arn:aws:sns:us-east-1:123456789012:textract-completion-topic}
+      textract-topic-arn: ${AWS_SNS_TEXTRACT_TOPIC_ARN:${SNS_TEXTRACT_TOPIC_ARN:}}
+    textract:
+      notification-role-arn: ${AWS_TEXTRACT_NOTIFICATION_ROLE_ARN:}
+  processing:
+    max-retries: ${PROCESSING_MAX_RETRIES:3}
+    retry-base-delay-seconds: ${PROCESSING_RETRY_BASE_DELAY_SECONDS:30}
+    retry-max-delay-seconds: ${PROCESSING_RETRY_MAX_DELAY_SECONDS:600}
+    scheduler-fixed-delay-ms: ${PROCESSING_SCHEDULER_DELAY_MS:30000}
   cors:
     allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:5173,http://127.0.0.1:5173}
   upload:
@@ -66,6 +89,6 @@ management:
 
 logging:
   level:
-    com.documentprocessor: DEBUG
-    org.springframework.web: DEBUG
-    software.amazon.awssdk: INFO
+    com.documentprocessor: INFO
+    org.springframework.web: WARN
+    software.amazon.awssdk: WARN

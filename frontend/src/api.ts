@@ -6,6 +6,8 @@ import type {
   DocumentResultResponse,
   DashboardStats,
   DocumentType,
+  ExtractionStatus,
+  AdminMonitoringResponse,
 } from './types'
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8080/api/v1'
@@ -28,10 +30,15 @@ api.interceptors.request.use((config) => {
 api.interceptors.response.use(
   (response) => response,
   (error: AxiosError) => {
-    if (error.response?.status === 401 && !window.location.pathname.startsWith('/login')) {
-      localStorage.removeItem('authToken')
-      localStorage.removeItem('user')
-      window.location.href = '/login'
+    if (error.response?.status === 401) {
+      const requestUrl = error.config?.url || ''
+      const isAuthCredentialAttempt =
+        requestUrl.includes('/auth/login') || requestUrl.includes('/auth/register')
+      if (!isAuthCredentialAttempt && !window.location.pathname.startsWith('/login')) {
+        localStorage.removeItem('authToken')
+        localStorage.removeItem('user')
+        window.location.href = '/login?expired=1'
+      }
     }
     return Promise.reject(error)
   }
@@ -67,6 +74,11 @@ export interface DocumentResponse {
   classificationConfidence?: number | null
   requiresManualReview?: boolean
   classificationReason?: string | null
+  processingAttempts?: number
+  lastProcessingAttemptAt?: string | null
+  nextRetryAt?: string | null
+  dlqMoved?: boolean
+  extractionStatus?: ExtractionStatus | null
 }
 
 export const authApi = {
@@ -161,6 +173,9 @@ export const adminApi = {
 
   getStatistics: (): Promise<DashboardStats> =>
     api.get<DashboardStats>('/admin/statistics').then((res) => res.data),
+
+  getMonitoringSnapshot: (): Promise<AdminMonitoringResponse> =>
+    api.get<AdminMonitoringResponse>('/admin/monitoring').then((res) => res.data),
 
   retryDocument: (documentId: string): Promise<void> =>
     api.post(`/admin/documents/${documentId}/retry`).then(() => undefined),

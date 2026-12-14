@@ -12,6 +12,7 @@ import com.documentprocessor.entity.DocumentResult;
 import com.documentprocessor.entity.DocumentType;
 import com.documentprocessor.entity.ExtractionStatus;
 import com.documentprocessor.entity.User;
+import com.documentprocessor.exception.ResourceNotFoundException;
 import com.documentprocessor.repository.DocumentRepository;
 import com.documentprocessor.repository.DocumentResultRepository;
 import com.documentprocessor.repository.UserRepository;
@@ -33,8 +34,10 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.security.SecureRandom;
 import java.time.LocalDateTime;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
@@ -52,6 +55,7 @@ public class DocumentService {
     private final DocumentClassificationService classificationService;
     private final StructuredExtractionService structuredExtractionService;
     private final ObjectMapper objectMapper;
+    private final ProcessingMetricsService metricsService;
 
     @Value("${app.aws.s3.bucket}")
     private String bucketName;
@@ -64,6 +68,15 @@ public class DocumentService {
 
     @Value("${app.upload.max-file-size-bytes:52428800}")
     private long maxFileSizeBytes = 52_428_800L;
+
+    @Value("${app.processing.max-retries:3}")
+    private int maxRetries = 3;
+
+    @Value("${app.processing.retry-base-delay-seconds:30}")
+    private long retryBaseDelaySeconds = 30L;
+
+    @Value("${app.processing.retry-max-delay-seconds:600}")
+    private long retryMaxDelaySeconds = 600L;
 
     @Value("${app.upload.allowed-content-types:application/pdf,image/png,image/jpeg,image/jpg}")
     private List<String> allowedContentTypes = List.of(
@@ -83,7 +96,8 @@ public class DocumentService {
         this(documentRepository, documentResultRepository, userRepository, s3Service, sqsTemplate,
                 new DocumentClassificationService(),
                 StructuredExtractionService.createDefault(new ObjectMapper()),
-                new ObjectMapper());
+                new ObjectMapper(),
+                new ProcessingMetricsService());
     }
 
     public DocumentService(DocumentRepository documentRepository,
@@ -95,7 +109,20 @@ public class DocumentService {
         this(documentRepository, documentResultRepository, userRepository, s3Service, sqsTemplate,
                 classificationService,
                 StructuredExtractionService.createDefault(new ObjectMapper()),
-                new ObjectMapper());
+                new ObjectMapper(),
+                new ProcessingMetricsService());
+    }
+
+    public DocumentService(DocumentRepository documentRepository,
+                           DocumentResultRepository documentResultRepository,
+                           UserRepository userRepository,
+                           S3Service s3Service,
+                           SqsTemplate sqsTemplate,
+                           DocumentClassificationService classificationService,
+                           StructuredExtractionService structuredExtractionService,
+                           ObjectMapper objectMapper) {
+        this(documentRepository, documentResultRepository, userRepository, s3Service, sqsTemplate,
+                classificationService, structuredExtractionService, objectMapper, new ProcessingMetricsService());
     }
 
     @Autowired
@@ -106,7 +133,22 @@ public class DocumentService {
                            SqsTemplate sqsTemplate,
                            DocumentClassificationService classificationService,
                            StructuredExtractionService structuredExtractionService,
-                           ObjectMapper objectMapper) {
+                           ObjectMapper objectMapper,
+                           Optional<ProcessingMetricsService> metricsService) {
+        this(documentRepository, documentResultRepository, userRepository, s3Service, sqsTemplate,
+                classificationService, structuredExtractionService, objectMapper,
+                metricsService != null ? metricsService.orElseGet(ProcessingMetricsService::new) : new ProcessingMetricsService());
+    }
+
+    private DocumentService(DocumentRepository documentRepository,
+                            DocumentResultRepository documentResultRepository,
+                            UserRepository userRepository,
+                            S3Service s3Service,
+                            SqsTemplate sqsTemplate,
+                            DocumentClassificationService classificationService,
+                            StructuredExtractionService structuredExtractionService,
+                            ObjectMapper objectMapper,
+                            ProcessingMetricsService metricsService) {
         this.documentRepository = documentRepository;
         this.documentResultRepository = documentResultRepository;
         this.userRepository = userRepository;
@@ -115,6 +157,7 @@ public class DocumentService {
         this.classificationService = classificationService;
         this.structuredExtractionService = structuredExtractionService;
         this.objectMapper = objectMapper;
+        this.metricsService = metricsService != null ? metricsService : new ProcessingMetricsService();
     }
 
     @Transactional
@@ -167,8 +210,16 @@ public class DocumentService {
         if (trimmed.length() > 255) {
             throw new IllegalArgumentException("File name cannot exceed 255 characters");
         }
-        if (trimmed.contains("..") || trimmed.contains("/") || trimmed.contains("\\")) {
+        if (trimmed.equals(".") || trimmed.startsWith(".")
+                || trimmed.contains("..") || trimmed.contains("/") || trimmed.contains("\\")
+                || trimmed.indexOf('\0') >= 0) {
             throw new IllegalArgumentException("File name contains invalid path characters");
+        }
+        for (int i = 0; i < trimmed.length(); i++) {
+            char ch = trimmed.charAt(i);
+            if (ch < 32 || ch == 127 || "<>:\"|?*".indexOf(ch) >= 0) {
+                throw new IllegalArgumentException("File name contains disallowed characters");
+            }
         }
         return trimmed;
     }
@@ -226,10 +277,16 @@ public class DocumentService {
         User user = getCurrentUser(email);
 
         Document document = documentRepository.findByDocumentId(documentId)
-                .orElseThrow(() -> new RuntimeException("Document not found"));
+                .orElseThrow(() -> new ResourceNotFoundException("Document not found"));
 
         if (!document.getUser().getId().equals(user.getId())) {
             throw new AccessDeniedException("Access denied");
+        }
+
+        if (document.getStatus() == Document.Status.PROCESSING || document.getStatus() == Document.Status.COMPLETED) {
+            logger.info("Upload confirmation ignored for document {} already in status {}",
+                    documentId, document.getStatus());
+            return;
         }
 
         if (!s3Service.objectExists(document.getS3Key())) {
@@ -262,7 +319,7 @@ public class DocumentService {
         User user = getCurrentUser(email);
 
         Document document = documentRepository.findByDocumentId(documentId)
-                .orElseThrow(() -> new RuntimeException("Document not found"));
+                .orElseThrow(() -> new ResourceNotFoundException("Document not found"));
 
         if (!document.getUser().getId().equals(user.getId()) && !user.isAdmin()) {
             throw new AccessDeniedException("Access denied");
@@ -283,7 +340,7 @@ public class DocumentService {
         Page<Document> documents = (documentType != null)
                 ? documentRepository.findByUserIdAndEffectiveDocumentType(user.getId(), documentType, pageable)
                 : documentRepository.findByUserId(user.getId(), pageable);
-        return documents.map(this::mapToResponse);
+        return mapPageToResponses(documents);
     }
 
     @Transactional(readOnly = true)
@@ -291,7 +348,7 @@ public class DocumentService {
         User user = getCurrentUser(email);
 
         Document document = documentRepository.findByDocumentId(documentId)
-                .orElseThrow(() -> new RuntimeException("Document not found"));
+                .orElseThrow(() -> new ResourceNotFoundException("Document not found"));
 
         if (!document.getUser().getId().equals(user.getId()) && !user.isAdmin()) {
             throw new AccessDeniedException("Access denied");
@@ -304,7 +361,7 @@ public class DocumentService {
     public void deleteDocument(String email, String documentId) {
         User user = getCurrentUser(email);
         Document document = documentRepository.findByDocumentId(documentId)
-                .orElseThrow(() -> new RuntimeException("Document not found"));
+                .orElseThrow(() -> new ResourceNotFoundException("Document not found"));
 
         if (!document.getUser().getId().equals(user.getId()) && !user.isAdmin()) {
             throw new AccessDeniedException("Access denied");
@@ -322,20 +379,20 @@ public class DocumentService {
     public String getDownloadUrl(String email, String documentId) {
         User user = getCurrentUser(email);
         Document document = documentRepository.findByDocumentId(documentId)
-                .orElseThrow(() -> new RuntimeException("Document not found"));
+                .orElseThrow(() -> new ResourceNotFoundException("Document not found"));
 
         if (!document.getUser().getId().equals(user.getId()) && !user.isAdmin()) {
             throw new AccessDeniedException("Access denied");
         }
 
-        return s3Service.generatePresignedGetUrl(document.getS3Key()).url().toString();
+        return s3Service.generatePresignedDownloadUrl(document.getS3Key());
     }
 
     @Transactional
     public void retryDocument(String email, String documentId) {
         User user = getCurrentUser(email);
         Document document = documentRepository.findByDocumentId(documentId)
-                .orElseThrow(() -> new RuntimeException("Document not found"));
+                .orElseThrow(() -> new ResourceNotFoundException("Document not found"));
 
         if (!document.getUser().getId().equals(user.getId()) && !user.isAdmin()) {
             throw new AccessDeniedException("Access denied");
@@ -356,10 +413,28 @@ public class DocumentService {
         document.setProcessedAt(null);
         document.setDetectedDocumentType(null);
         document.setClassificationConfidence(null);
+        document.setNextRetryAt(null);
+        document.setDlqMoved(Boolean.FALSE);
         document.setRetryCount(document.getRetryCount() + 1);
         documentRepository.save(document);
 
+        metricsService.recordRetryTriggered(document.getDocumentId(), document.getRetryCount(), "manual");
         enqueueProcessingEvent(document);
+    }
+
+    @Transactional
+    public boolean claimAndScheduleRetry(Long id, int configuredMaxRetries) {
+        int updated = documentRepository.claimForScheduledRetry(id, configuredMaxRetries, LocalDateTime.now());
+        if (updated != 1) {
+            return false;
+        }
+        Document reloaded = documentRepository.findById(id).orElse(null);
+        if (reloaded == null) {
+            return false;
+        }
+        metricsService.recordRetryTriggered(reloaded.getDocumentId(), reloaded.getRetryCount(), "scheduled");
+        enqueueProcessingEvent(reloaded);
+        return true;
     }
 
     /**
@@ -387,11 +462,49 @@ public class DocumentService {
      */
     @Transactional
     public boolean markProcessingFailed(String documentId, String errorMessage) {
-        String safeMessage = errorMessage;
-        if (safeMessage != null && safeMessage.length() > 250) {
-            safeMessage = safeMessage.substring(0, 250);
-        }
+        String safeMessage = sanitizeErrorMessage(errorMessage);
         return documentRepository.markFailedIfProcessing(documentId, safeMessage) == 1;
+    }
+
+    @Transactional
+    public boolean markTransientFailure(String documentId, String errorMessage) {
+        String safeMessage = sanitizeErrorMessage(errorMessage);
+        Document current = documentRepository.findByDocumentId(documentId).orElse(null);
+        if (current == null || current.getStatus() != Document.Status.PROCESSING) {
+            return false;
+        }
+        LocalDateTime nextRetryAt = computeNextRetryAt(current.getRetryCount());
+        return documentRepository.markFailedWithRetrySchedule(documentId, safeMessage, nextRetryAt) == 1;
+    }
+
+    @Transactional
+    public boolean markMovedToDlq(String documentId, String reason) {
+        String safeMessage = sanitizeErrorMessage(reason);
+        return documentRepository.markMovedToDlq(documentId, safeMessage) == 1;
+    }
+
+    private LocalDateTime computeNextRetryAt(int retryCount) {
+        if (retryCount >= maxRetries) {
+            return null;
+        }
+        long base = Math.max(1L, retryBaseDelaySeconds);
+        long max = Math.max(base, retryMaxDelaySeconds);
+        int shift = Math.min(Math.max(retryCount, 0), 10);
+        long delaySeconds = Math.min(max, base * (1L << shift));
+        return LocalDateTime.now().plusSeconds(delaySeconds);
+    }
+
+    public static String sanitizeErrorMessage(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return "Document processing failed";
+        }
+        String singleLine = raw.replace('\r', ' ').replace('\n', ' ').trim();
+        // Avoid leaking query strings, presigned tokens, or credentials
+        int queryIdx = singleLine.indexOf("?X-Amz-");
+        if (queryIdx > 0) {
+            singleLine = singleLine.substring(0, queryIdx) + "?[REDACTED]";
+        }
+        return singleLine.length() > 250 ? singleLine.substring(0, 250) : singleLine;
     }
 
     /**
@@ -456,6 +569,8 @@ public class DocumentService {
         current.setStatus(Document.Status.COMPLETED);
         current.setProcessedAt(LocalDateTime.now());
         current.setErrorMessage(null);
+        current.setNextRetryAt(null);
+        current.setDlqMoved(Boolean.FALSE);
         documentRepository.saveAndFlush(current);
 
         return new DocumentClassificationResult(
@@ -471,7 +586,7 @@ public class DocumentService {
     public DocumentResultResponse getDocumentResult(String email, String documentId) {
         User user = getCurrentUser(email);
         Document document = documentRepository.findByDocumentId(documentId)
-                .orElseThrow(() -> new RuntimeException("Document not found"));
+                .orElseThrow(() -> new ResourceNotFoundException("Document not found"));
 
         if (!document.getUser().getId().equals(user.getId()) && !user.isAdmin()) {
             throw new AccessDeniedException("Access denied");
@@ -482,8 +597,11 @@ public class DocumentService {
 
     @Transactional(readOnly = true)
     public DocumentResultResponse buildDocumentResultResponse(Document document) {
+        if (document.getStatus() != Document.Status.COMPLETED) {
+            throw new ResourceNotFoundException("Extraction result not available yet");
+        }
         DocumentResult result = documentResultRepository.findByDocumentId(document.getId())
-                .orElseThrow(() -> new RuntimeException("Extraction result not available yet"));
+                .orElseThrow(() -> new ResourceNotFoundException("Extraction result not available yet"));
 
         DocumentType effectiveDetected = document.getDetectedDocumentType() != null
                 ? document.getDetectedDocumentType()
@@ -582,18 +700,63 @@ public class DocumentService {
     @Transactional(readOnly = true)
     public List<DocumentResponse> getRecentUserDocuments(String email) {
         User user = getCurrentUser(email);
-        return documentRepository.findTop10ByUserIdOrderByUploadedAtDesc(user.getId())
-                .stream()
-                .map(this::mapToResponse)
-                .toList();
+        return mapToResponses(documentRepository.findTop10ByUserIdOrderByUploadedAtDesc(user.getId()));
     }
 
     private User getCurrentUser(String email) {
-        return userRepository.findByEmail(email)
-                .orElseThrow(() -> new RuntimeException("User not found"));
+        if (email == null || email.isBlank()) {
+            throw new ResourceNotFoundException("User not found");
+        }
+        return userRepository.findByEmail(email.trim().toLowerCase(Locale.ROOT))
+                .orElseThrow(() -> new ResourceNotFoundException("User not found"));
     }
 
-    private DocumentResponse mapToResponse(Document document) {
+    public Page<DocumentResponse> mapPageToResponses(Page<Document> page) {
+        if (page == null || page.isEmpty()) {
+            return page == null ? Page.empty() : page.map(d -> null);
+        }
+        java.util.Map<Long, ExtractionStatus> statusMap = loadExtractionStatusMap(page.getContent());
+        return page.map(doc -> mapToResponse(doc, statusMap.get(doc.getId())));
+    }
+
+    public List<DocumentResponse> mapToResponses(List<Document> documents) {
+        if (documents == null || documents.isEmpty()) {
+            return List.of();
+        }
+        java.util.Map<Long, ExtractionStatus> statusMap = loadExtractionStatusMap(documents);
+        return documents.stream()
+                .map(doc -> mapToResponse(doc, statusMap.get(doc.getId())))
+                .toList();
+    }
+
+    private java.util.Map<Long, ExtractionStatus> loadExtractionStatusMap(List<Document> documents) {
+        List<Long> ids = documents.stream()
+                .map(Document::getId)
+                .filter(java.util.Objects::nonNull)
+                .toList();
+        if (ids.isEmpty()) {
+            return java.util.Map.of();
+        }
+        java.util.Map<Long, ExtractionStatus> map = new java.util.HashMap<>();
+        for (Object[] row : documentResultRepository.findExtractionStatusRowsByDocumentIds(ids)) {
+            if (row != null && row.length >= 2 && row[0] instanceof Long docId && row[1] instanceof ExtractionStatus st) {
+                map.put(docId, st);
+            }
+        }
+        return map;
+    }
+
+    public DocumentResponse mapToResponse(Document document) {
+        if (document == null) {
+            return null;
+        }
+        ExtractionStatus extractionStatus = documentResultRepository.findByDocumentId(document.getId())
+                .map(DocumentResult::getExtractionStatus)
+                .orElse(null);
+        return mapToResponse(document, extractionStatus);
+    }
+
+    private DocumentResponse mapToResponse(Document document, ExtractionStatus extractionStatus) {
         if (document == null) {
             return null;
         }
@@ -623,7 +786,12 @@ public class DocumentService {
                 document.getDetectedDocumentType(),
                 document.getClassificationConfidence(),
                 summary.requiresManualReview(),
-                summary.classificationReason()
+                summary.classificationReason(),
+                document.getProcessingAttempts(),
+                document.getLastProcessingAttemptAt(),
+                document.getNextRetryAt(),
+                document.isDlqMoved(),
+                extractionStatus
         );
     }
 }

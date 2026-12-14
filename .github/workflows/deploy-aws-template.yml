@@ -1,0 +1,36 @@
+name: DocFlow AWS Deployment Template (Disabled Until AWS Setup)
+
+# This workflow is intentionally manual-only and disabled by default (`if: false`)
+# until an AWS account, OIDC role, ECR repository, ECS cluster, and S3/CloudFront
+# targets are provisioned.
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm_aws_ready:
+        description: 'Set to YES only after provisioning AWS resources (see docs/PHASE4_AWS_SETUP.md)'
+        required: true
+        default: 'NO'
+
+jobs:
+  deploy-template:
+    if: ${{ false && github.event.inputs.confirm_aws_ready == 'YES' }}
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Configure AWS credentials via GitHub OIDC (recommended over static keys)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+
+      - name: Build and push backend container image to ECR
+        run: echo "Configure ECR push and ECS Fargate rolling update after provisioning AWS infrastructure."
+
+      - name: Sync frontend build to S3 and invalidate CloudFront
+        run: echo "Configure S3 sync and CloudFront invalidation after provisioning frontend hosting."

@@ -5,6 +5,7 @@ import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.JwtException;
 import io.jsonwebtoken.Jwts;
 import io.jsonwebtoken.security.Keys;
+import jakarta.annotation.PostConstruct;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
@@ -21,6 +22,13 @@ public class JwtService {
 
     @Value("${app.jwt.expirationMs:86400000}")
     private long jwtExpirationMs;
+
+    @PostConstruct
+    void validateSecretStrength() {
+        if (secretKey == null || secretKey.getBytes(StandardCharsets.UTF_8).length < 32) {
+            throw new IllegalStateException("JWT secret must be at least 32 bytes (256 bits) for HS256 signing");
+        }
+    }
 
     private SecretKey getSignKey() {
         byte[] keyBytes = secretKey.getBytes(StandardCharsets.UTF_8);

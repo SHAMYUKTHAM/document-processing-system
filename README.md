@@ -1,201 +1,155 @@
-# Document Processing System
+# DocFlow — AWS-Based Intelligent Document Processing System
 
-A scalable cloud-based document processing platform using AWS and Java Spring Boot.
+DocFlow is a full-stack document processing platform built with **Java 21 / Spring Boot**, **React / TypeScript / Vite / Tailwind CSS**, **PostgreSQL**, and an **event-driven AWS architecture** (Amazon S3, SQS, SNS, and Amazon Textract) supporting classification and structured extraction for **Invoices**, **Resumes**, and **Marksheets**.
 
-## Overview
+---
 
-This system automates document handling by:
-- Allowing customers to upload PDF and image documents
-- Storing files securely in Amazon S3
-- Automatically triggering processing via event-driven architecture
-- Extracting text using Amazon Textract
-- Maintaining processing status in PostgreSQL
+## Architecture Overview
 
-## Features
-
-### Customer Features
-- User registration and authentication (JWT)
-- Document upload (PDF, PNG, JPG)
-- Processing status tracking
-- Extracted text viewing
-- Secure document download
-
-### Administrator Features
-- Dashboard with status filters
-- Document search and filtering
-- Failed document management
-- Manual retry capability
-
-## Architecture
-
+```text
+React SPA (Browser)
+   │ 1. Auth (JWT) & Request Presigned PUT URL (POST /api/v1/documents/upload-url)
+   ▼
+Spring Boot API (Stateless JWT + RBAC + Rate Limiting)
+   │ 2. Direct Upload to Private Amazon S3 Bucket (presigned URL, 15 min expiry)
+   ▼
+Amazon S3 ──(ObjectCreated:*)──▶ SQS Upload Queue ──(maxReceiveCount=3)──▶ Upload DLQ
+                                       │
+                                       ▼
+                        DocumentProcessingWorker
+                  (HeadObject + Range Magic-Byte Check + Atomic DB Claim)
+                     ├── Images (PNG/JPG) ──▶ Textract DetectDocumentText
+                     └── PDFs             ──▶ Textract StartDocumentTextDetection
+                                                    │
+                                                    ▼ (NotificationChannel)
+                                              Amazon SNS ──▶ SQS Completion Queue ──▶ Completion DLQ
+                                                                    │
+                                                                    ▼
+                                                       TextractResultHandler
+                                                (Paginated GetDocumentTextDetection)
+                                                                    │
+                                                                    ▼
+                                              Phase 2 Classification + Phase 3 Extraction
+                                                                    │
+                                                                    ▼
+                                                PostgreSQL (documents + document_results)
 ```
-Customer Frontend → Spring Boot API → S3 (Upload) → SQS (Queue) → Java Worker → Textract → PostgreSQL
-                        ↓                                                       ↑
-                    Presigned URL                                                      SNS
-                        ↓                                                               |
-                  API Endpoint ←——————————————— SQS Message ←——————————————— S3 Event
-```
+
+---
+
+## Key Features
+
+- **Customer Portal:** Registration, JWT sign-in, drag-and-drop PDF/PNG/JPG upload (`AUTO`, `INVOICE`, `RESUME`, `MARKSHEET`), real-time processing status tracking, structured field extraction viewer, authorized presigned downloads, retry, and deletion.
+- **Document Classification Engine:** Content-based classification (`INVOICE`, `RESUME`, `MARKSHEET`, `OTHER`) with confidence scoring (0.0–1.0), competing-score ambiguity detection, and manual review flagging.
+- **Structured Extraction Engine:** Dedicated typed extractors (`InvoiceExtractor`, `ResumeExtractor`, `MarksheetExtractor`) storing structured JSON payloads alongside `extractionStatus` (`COMPLETED`, `PARTIAL`, `NEEDS_REVIEW`, `FAILED`).
+- **Event-Driven Reliability:** Idempotent `confirm-upload` + S3 event parsing, non-blocking async PDF Textract completion via SNS/SQS, atomic DB status claims (`@Version` + conditional SQL), exponential backoff retry scheduler, and Upload/Completion Dead-Letter Queue workers.
+- **Admin Operations Console:** Role-restricted `/admin` view with system KPIs, failed/DLQ filtering, retry triggers, and `GET /api/v1/admin/monitoring` operational counters.
+
+---
 
 ## Technology Stack
 
-| Layer | Technology |
-|-------|------------|
-| Backend | Java 17, Spring Boot 3.x, Maven |
-| Database | PostgreSQL (Amazon RDS) |
-| Storage | Amazon S3 |
-| Queue | Amazon SQS |
-| OCR | Amazon Textract |
-| Notifications | Amazon SNS |
-| Monitoring | Amazon CloudWatch |
-| Frontend | HTML5, CSS3, Bootstrap 5, JavaScript, React |
+| Layer | Technologies |
+|---|---|
+| Frontend | React 19, TypeScript, Vite, Tailwind CSS, React Router, Axios, Recharts |
+| Backend | Java (Spring Boot 3.3.5, Spring Security, Spring Data JPA, Spring Cloud AWS SQS 3.2.1, JJWT 0.12.5) |
+| AWS SDK | AWS SDK for Java v2 (`s3`, `textract`, `sqs`, `sns`, `sts`) |
+| Database | PostgreSQL 16 (prod / Docker), H2 in-memory / file PostgreSQL-compatibility mode (`test` / `dev`) |
+| Containers & CI | Multi-stage Dockerfiles, Nginx SPA/API proxy, Docker Compose, GitHub Actions CI |
 
-## Project Status
-
-| Component | Status |
-|-----------|--------|
-| Day 1: Spring Boot foundation, authentication, S3 integration | ✅ Complete |
-| Day 2: SQS workers, Textract integration, async processing | ✅ Complete |
-| Day 3: Dashboard, frontend integration, testing | ✅ In Progress |
-
-## Prerequisites
-
-- Java 17 JDK
-- Maven 3.9+
-- PostgreSQL 16+
-- AWS CLI configured with appropriate credentials
-- Docker (for containerized deployment)
-
-## Quick Start (Local Development)
-
-### 1. Clone the repository
-```bash
-git clone <repository-url>
-cd document-processing-system
-```
-
-### 2. Start PostgreSQL (using Docker)
-```bash
-docker-compose up -d postgres
-```
-
-### 3. Configure environment variables
-```bash
-export DB_HOST=localhost
-export DB_NAME=document_db
-export DB_USERNAME=postgres
-export DB_PASSWORD=postgres_password
-
-export JWT_SECRET=your-secret-key-here-at-least-256-characters-long
-export AWS_REGION=us-east-1
-export S3_BUCKET=document-processing-bucket-dev
-```
-
-### 4. Build and run the application
-```bash
-cd backend
-mvn clean install
-java -jar target/document-processing-system-0.0.1-SNAPSHOT.jar --spring.profiles.active=dev
-```
-
-### 5. Access the application
-- API: http://localhost:8080
-- Health: http://localhost:8080/api/v1/health
-
-## API Endpoints
-
-### Authentication
-- `POST /api/v1/auth/register` - Register new user
-- `POST /api/v1/auth/login` - Login
-- `GET /api/v1/auth/me` - Get current user
-
-### Documents
-- `POST /api/v1/documents/upload-url` - Generate S3 upload URL
-- `POST /api/v1/documents/{id}/confirm-upload` - Confirm upload completion
-- `GET /api/v1/documents` - List user documents
-- `GET /api/v1/documents/{id}` - Get document details
-- `GET /api/v1/documents/{id}/status` - Get document status
-
-### Admin (requires ADMIN role)
-- `GET /api/v1/admin/dashboard` - Get dashboard statistics
-- `GET /api/v1/admin/documents` - List all documents
-- `GET /api/v1/admin/documents/failed` - List failed documents
-- `POST /api/v1/admin/documents/{id}/retry` - Retry failed document
-
-## AWS Deployment
-
-See [DEPLOYMENT.md](DEPLOYMENT.md) for detailed AWS deployment instructions.
+---
 
 ## Project Structure
 
-```
+```text
 document-processing-system/
-├── backend/                 # Spring Boot backend application
-│   ├── src/main/java/com/documentprocessor/
-│   │   ├── config/         # Spring configuration
-│   │   ├── controller/     # REST API controllers
-│   │   ├── dto/            # Data Transfer Objects
-│   │   ├── entity/         # JPA entities
-│   │   ├── exception/      # Exception handling
-│   │   ├── repository/     # JPA repositories
-│   │   ├── security/       # JWT security
-│   │   ├── service/        # Business logic
-│   │   ├── worker/         # Background processors
-│   │   └── DocumentProcessingApplication.java
-│   └── pom.xml             # Maven dependencies
+├── .github/workflows/          # GitHub Actions CI & disabled AWS deployment template
+├── backend/                    # Spring Boot API, workers, extractors, tests, Dockerfile
 ├── database/
-│   └── schema.sql          # PostgreSQL schema
-├── frontend/
-│   ├── src/
-│   │   ├── App.tsx         # Main dashboard component
-│   │   └── index.html      # Entry point
-│   └── package.json        # Node.js dependencies
-├── docker-compose.yml      # Docker configuration
-└── README.md
+│   ├── schema.sql              # Full PostgreSQL schema + indexes + triggers
+│   └── migrations/             # Incremental SQL migrations V2 through V6
+├── docs/                       # Phase 4 AWS setup & deployment strategy guides
+├── frontend/                   # React + TypeScript + Vite SPA, Nginx config, Dockerfile
+├── docker-compose.yml          # Postgres + Backend + Frontend local container stack
+├── .env.example                # Environment variable template (no real secrets)
+├── SECURITY.md                 # Security architecture, controls & limitations
+├── DOCKER_SETUP.md             # Docker build & Compose run guide
+└── PHASE5_PRODUCTION_CHECKLIST.md
 ```
 
-## Security
+---
 
-- Passwords hashed with BCrypt
-- JWT-based authentication
-- Role-based access control
-- Private S3 buckets
-- Presigned URLs for secure uploads/downloads
-- IAM least-privilege policies
-- No AWS credentials in code
+## Local Setup & Run Instructions
 
-## Database Schema
+### Option A: Local `dev` Profile (H2 + Vite Dev Server, No AWS Account Required)
 
-### Users Table
-| Column | Type | Description |
-|--------|------|-------------|
-| id | BIGINT | Primary key |
-| name | VARCHAR | User name |
-| email | VARCHAR | Unique email |
-| password_hash | VARCHAR | BCrypt hashed password |
-| role | VARCHAR | CUSTOMER or ADMIN |
+1. **Start Backend (`dev` profile):**
+   ```powershell
+   cd backend
+   mvn package -DskipTests
+   java -jar target/document-processing-system-0.0.1-SNAPSHOT.jar --spring.profiles.active=dev
+   ```
+   Backend health check: `http://localhost:8080/api/v1/health`
 
-### Documents Table
-| Column | Type | Description |
-|--------|------|-------------|
-| id | BIGINT | Primary key |
-| document_id | VARCHAR | Unique document identifier |
-| user_id | BIGINT | Foreign key to users |
-| file_name | VARCHAR | Original filename |
-| file_type | VARCHAR | MIME type |
-| file_size | BIGINT | Size in bytes |
-| s3_bucket | VARCHAR | S3 bucket name |
-| s3_key | VARCHAR | S3 object key |
-| status | VARCHAR | PENDING/PROCESSING/COMPLETED/FAILED |
-| error_message | TEXT | Error details if failed |
-| retry_count | INTEGER | Number of retry attempts |
-| textract_job_id | VARCHAR | Textract job reference |
+2. **Start Frontend:**
+   ```powershell
+   cd frontend
+   npm install
+   npm run dev
+   ```
+   Frontend UI: `http://localhost:5173/`
 
-## Development Timeline
+### Option B: Docker Compose (PostgreSQL + Backend + Frontend)
+See [DOCKER_SETUP.md](file:///c:/Users/SHAMYUKTHA/OneDrive/Desktop/document-processing-system/DOCKER_SETUP.md) for `.env` setup and `docker compose up --build`.
 
-- **Day 1**: ✅ Foundation and Storage - Spring Boot project, PostgreSQL schemas, S3 integration, presigned URLs, authentication, document upload
-- **Day 2**: ✅ Event-driven Processing - SQS queues, workers, Textract integration (sync/async), SNS handling, retry logic, status transitions
-- **Day 3**: 🔄 Dashboard and Integration - Customer dashboard, document management, admin features, testing
+---
 
-## License
+## Key Environment Variables
 
-This project is for internal use.
+| Variable | Description |
+|---|---|
+| `SPRING_PROFILES_ACTIVE` | `dev`, `default`, or `prod` (`prod` enforces strict startup checks) |
+| `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USERNAME`, `DB_PASSWORD` | PostgreSQL connection parameters |
+| `JWT_SECRET` | HS256 signing key (minimum 32 bytes; must not use default in `prod`) |
+| `CORS_ALLOWED_ORIGINS` | Comma-separated allowed browser origins |
+| `AWS_REGION`, `AWS_S3_BUCKET` | Target AWS region and private S3 document bucket |
+| `AWS_SQS_UPLOAD_QUEUE_URL`, `AWS_SQS_UPLOAD_DLQ_URL` | Upload SQS queue and DLQ URLs |
+| `AWS_SQS_TEXTRACT_COMPLETION_QUEUE_URL`, `AWS_SQS_TEXTRACT_COMPLETION_DLQ_URL` | Textract completion SQS queue and DLQ URLs |
+| `AWS_SNS_TEXTRACT_TOPIC_ARN`, `AWS_TEXTRACT_NOTIFICATION_ROLE_ARN` | Async Textract completion SNS channel & IAM role |
+| `SECURITY_RATE_LIMIT_ENABLED` | Enables IP-scoped rate limiting (`true` by default) |
+
+---
+
+## API Overview
+
+| Prefix / Route | Access | Purpose |
+|---|---|---|
+| `GET /api/v1/health` | Public | Liveness / health status |
+| `POST /api/v1/auth/register`, `/login` | Public (Rate-limited) | User registration & JWT issuance |
+| `GET /api/v1/auth/me` | Authenticated | Current user profile from verified JWT |
+| `POST /api/v1/documents/upload-url` | Authenticated (Rate-limited) | Validate file metadata & generate presigned PUT URL |
+| `POST /api/v1/documents/{id}/confirm-upload` | Owner | Idempotently enqueue processing event |
+| `GET /api/v1/documents` | Authenticated | Paginated customer documents (`documentType` filter) |
+| `GET /api/v1/documents/{id}`, `/status`, `/download`, `/result` | Owner or `ADMIN` | Metadata, presigned download URL, extraction JSON |
+| `POST /api/v1/documents/{id}/retry`, `DELETE /{id}` | Owner or `ADMIN` | Manual retry of failed doc / delete doc + S3 object |
+| `GET /api/v1/dashboard/statistics`, `/recent-documents` | Authenticated | Customer summary metrics & recent docs |
+| `GET /api/v1/admin/*`, `POST /api/v1/admin/documents/{id}/retry` | `ADMIN` only | User list, global docs/failed docs, retry, `/monitoring` |
+
+---
+
+## Testing Instructions
+
+```powershell
+# Backend unit & integration tests (offline H2 + mocked AWS stubs)
+cd backend
+mvn test
+mvn package -DskipTests
+
+# Frontend typecheck, lint & production bundle
+cd ../frontend
+npx tsc -b
+npm run lint
+npm run build
+```
+
+For real AWS integration setup once an AWS account is ready, see [docs/PHASE4_AWS_SETUP.md](file:///c:/Users/SHAMYUKTHA/OneDrive/Desktop/document-processing-system/docs/PHASE4_AWS_SETUP.md).

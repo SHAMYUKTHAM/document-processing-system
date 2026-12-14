@@ -19,6 +19,7 @@ import java.util.Optional;
 @Repository
 public interface DocumentRepository extends JpaRepository<Document, Long>, JpaSpecificationExecutor<Document> {
     Optional<Document> findByDocumentId(String documentId);
+    Optional<Document> findByS3Key(String s3Key);
     List<Document> findByUserId(Long userId);
     Page<Document> findByUserId(Long userId, Pageable pageable);
 
@@ -53,6 +54,9 @@ public interface DocumentRepository extends JpaRepository<Document, Long>, JpaSp
             UPDATE Document d
             SET d.status = com.documentprocessor.entity.Document.Status.PROCESSING,
                 d.processedAt = :startedAt,
+                d.lastProcessingAttemptAt = :startedAt,
+                d.processingAttempts = d.processingAttempts + 1,
+                d.nextRetryAt = null,
                 d.version = d.version + 1
             WHERE d.documentId = :documentId
               AND d.status = com.documentprocessor.entity.Document.Status.PENDING
@@ -64,9 +68,69 @@ public interface DocumentRepository extends JpaRepository<Document, Long>, JpaSp
             UPDATE Document d
             SET d.status = com.documentprocessor.entity.Document.Status.FAILED,
                 d.errorMessage = :errorMessage,
+                d.nextRetryAt = :nextRetryAt,
+                d.version = d.version + 1
+            WHERE d.documentId = :documentId
+              AND d.status = com.documentprocessor.entity.Document.Status.PROCESSING
+            """)
+    int markFailedWithRetrySchedule(@Param("documentId") String documentId,
+                                    @Param("errorMessage") String errorMessage,
+                                    @Param("nextRetryAt") LocalDateTime nextRetryAt);
+
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query("""
+            UPDATE Document d
+            SET d.status = com.documentprocessor.entity.Document.Status.FAILED,
+                d.errorMessage = :errorMessage,
+                d.nextRetryAt = null,
                 d.version = d.version + 1
             WHERE d.documentId = :documentId
               AND d.status = com.documentprocessor.entity.Document.Status.PROCESSING
             """)
     int markFailedIfProcessing(@Param("documentId") String documentId, @Param("errorMessage") String errorMessage);
+
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query("""
+            UPDATE Document d
+            SET d.status = com.documentprocessor.entity.Document.Status.FAILED,
+                d.errorMessage = :errorMessage,
+                d.dlqMoved = true,
+                d.nextRetryAt = null,
+                d.version = d.version + 1
+            WHERE d.documentId = :documentId
+              AND d.status <> com.documentprocessor.entity.Document.Status.COMPLETED
+            """)
+    int markMovedToDlq(@Param("documentId") String documentId, @Param("errorMessage") String errorMessage);
+
+    @Query("""
+            SELECT d FROM Document d
+            WHERE d.status = com.documentprocessor.entity.Document.Status.FAILED
+              AND d.dlqMoved = false
+              AND d.retryCount < :maxRetries
+              AND d.nextRetryAt IS NOT NULL
+              AND d.nextRetryAt <= :now
+            ORDER BY d.nextRetryAt ASC
+            """)
+    List<Document> findRetryEligibleDocuments(@Param("maxRetries") int maxRetries, @Param("now") LocalDateTime now);
+
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query("""
+            UPDATE Document d
+            SET d.status = com.documentprocessor.entity.Document.Status.PENDING,
+                d.errorMessage = null,
+                d.textractJobId = null,
+                d.processedAt = null,
+                d.detectedDocumentType = null,
+                d.classificationConfidence = null,
+                d.nextRetryAt = null,
+                d.retryCount = d.retryCount + 1,
+                d.version = d.version + 1
+            WHERE d.id = :id
+              AND d.status = com.documentprocessor.entity.Document.Status.FAILED
+              AND d.dlqMoved = false
+              AND d.retryCount < :maxRetries
+              AND d.nextRetryAt IS NOT NULL
+              AND d.nextRetryAt <= :now
+            """)
+    int claimForScheduledRetry(@Param("id") Long id, @Param("maxRetries") int maxRetries, @Param("now") LocalDateTime now);
 }

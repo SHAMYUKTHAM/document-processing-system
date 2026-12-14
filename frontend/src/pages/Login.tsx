@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
+import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { useAuth } from '../hooks/useAuth'
 import { useTheme } from '../hooks/useTheme'
 import { useToast } from '../hooks/useToast'
@@ -7,6 +7,8 @@ import { DocFlowLogo } from '../components/landing/DocFlowLogo'
 import { extractApiErrorMessage } from '../utils/format'
 
 export const Login = () => {
+  const [searchParams] = useSearchParams()
+  const sessionExpired = searchParams.get('expired') === '1'
   const savedEmail = localStorage.getItem('rememberedEmail') || ''
   const [formData, setFormData] = useState({ email: savedEmail, password: '' })
   const [rememberMe, setRememberMe] = useState(Boolean(savedEmail))
@@ -80,6 +82,12 @@ export const Login = () => {
             Access your document processing workspace
           </p>
         </div>
+
+        {sessionExpired && !error && (
+          <div className="mb-4 p-3 rounded-lg bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-900 text-xs text-amber-800 dark:text-amber-300">
+            Your session expired. Please sign in again to continue.
+          </div>
+        )}
 
         <form className="space-y-4" onSubmit={handleSubmit} noValidate>
           <div>

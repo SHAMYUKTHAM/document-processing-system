@@ -1,0 +1,27 @@
+spring:
+  config:
+    activate:
+      on-profile: prod
+  cloud:
+    aws:
+      sqs:
+        enabled: true
+  jpa:
+    hibernate:
+      ddl-auto: validate
+    show-sql: false
+
+app:
+  aws:
+    prod-strict-validation: true
+    s3:
+      strict-validation: true
+    sqs:
+      listener:
+        enabled: true
+
+logging:
+  level:
+    com.documentprocessor: INFO
+    org.springframework.web: WARN
+    software.amazon.awssdk: WARN

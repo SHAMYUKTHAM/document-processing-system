@@ -23,6 +23,9 @@ public class S3Service {
     private final S3Presigner s3Presigner;
     private final String bucketName;
 
+    @Value("${app.aws.s3.presign-expiration-minutes:15}")
+    private long presignExpirationMinutes = 15L;
+
     public S3Service(S3Client s3Client,
                      S3Presigner s3Presigner,
                      @Value("${app.aws.s3.bucket}") String bucketName) {
@@ -80,7 +83,7 @@ public class S3Service {
             PresignedPutObjectRequest presignedRequest = s3Presigner.presignPutObject(
                     PutObjectPresignRequest.builder()
                             .putObjectRequest(putBuilder.build())
-                            .signatureDuration(Duration.ofMinutes(15))
+                            .signatureDuration(Duration.ofMinutes(Math.max(1L, presignExpirationMinutes)))
                             .build()
             );
 
@@ -100,12 +103,16 @@ public class S3Service {
             return s3Presigner.presignGetObject(
                     GetObjectPresignRequest.builder()
                             .getObjectRequest(getObjectRequest)
-                            .signatureDuration(Duration.ofMinutes(15))
+                            .signatureDuration(Duration.ofMinutes(Math.max(1L, presignExpirationMinutes)))
                             .build()
             );
         } catch (SdkClientException e) {
             throw new RuntimeException("Failed to generate presigned download URL", e);
         }
+    }
+
+    public String generatePresignedDownloadUrl(String key) {
+        return generatePresignedGetUrl(key).url().toString();
     }
 
     public void putObject(String key, byte[] content, String contentType) {
@@ -175,5 +182,48 @@ public class S3Service {
 
         ResponseBytes<GetObjectResponse> responseBytes = s3Client.getObjectAsBytes(request);
         return responseBytes.asByteArray();
+    }
+
+    /**
+     * Reads only the first maxBytes of an S3 object using a Range request
+     * so file magic signatures can be verified without buffering large PDFs.
+     */
+    public byte[] readObjectPrefix(String key, int maxBytes) {
+        int safeLen = Math.max(4, Math.min(maxBytes, 64));
+        GetObjectRequest request = GetObjectRequest.builder()
+                .bucket(bucketName)
+                .key(key)
+                .range("bytes=0-" + (safeLen - 1))
+                .build();
+        ResponseBytes<GetObjectResponse> responseBytes = s3Client.getObjectAsBytes(request);
+        return responseBytes.asByteArray();
+    }
+
+    public boolean verifyFileSignature(String contentType, byte[] headerBytes) {
+        if (contentType == null || headerBytes == null || headerBytes.length < 3) {
+            return false;
+        }
+        String lower = contentType.trim().toLowerCase();
+        if (lower.contains("pdf")) {
+            return headerBytes.length >= 5
+                    && headerBytes[0] == '%'
+                    && headerBytes[1] == 'P'
+                    && headerBytes[2] == 'D'
+                    && headerBytes[3] == 'F'
+                    && headerBytes[4] == '-';
+        }
+        if (lower.equals("image/png")) {
+            return headerBytes.length >= 4
+                    && (headerBytes[0] & 0xFF) == 0x89
+                    && headerBytes[1] == 'P'
+                    && headerBytes[2] == 'N'
+                    && headerBytes[3] == 'G';
+        }
+        if (lower.equals("image/jpeg") || lower.equals("image/jpg")) {
+            return (headerBytes[0] & 0xFF) == 0xFF
+                    && (headerBytes[1] & 0xFF) == 0xD8
+                    && (headerBytes[2] & 0xFF) == 0xFF;
+        }
+        return false;
     }
 }

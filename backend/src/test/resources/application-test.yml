@@ -18,6 +18,11 @@ spring:
         dialect: org.hibernate.dialect.H2Dialect
 
 app:
+  security:
+    rate-limit:
+      enabled: true
+      auth-requests-per-minute: 200
+      upload-requests-per-minute: 200
   jwt:
     secret: testSecretKeyForSigningTokensAtLeast256CharactersLongForHS256AlgorithmUsedInAutomatedTestsOnly
     expirationMs: 86400000
@@ -25,9 +30,16 @@ app:
     region: us-east-1
     s3:
       bucket: test-bucket
+      presign-expiration-minutes: 15
+      strict-validation: false
     sqs:
       listener:
         enabled: false
+  processing:
+    max-retries: 3
+    retry-base-delay-seconds: 30
+    retry-max-delay-seconds: 600
+    scheduler-fixed-delay-ms: 3600000
   upload:
     max-file-size-bytes: 52428800
     allowed-content-types:

@@ -8,8 +8,11 @@ import com.documentprocessor.entity.DocumentType;
 import com.documentprocessor.security.JwtService;
 import com.documentprocessor.service.DocumentService;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.Pattern;
 import org.springframework.data.domain.Page;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.authentication.BadCredentialsException;
+import org.springframework.security.core.Authentication;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.*;
 
@@ -20,20 +23,21 @@ import java.util.Map;
 @Validated
 public class DocumentController {
 
-    private final DocumentService documentService;
-    private final JwtService jwtService;
+    private static final String DOC_ID_REGEX = "^[A-Za-z0-9_-]{2,100}$";
+    private static final int MAX_PAGE_SIZE = 100;
 
-    public DocumentController(DocumentService documentService, JwtService jwtService) {
+    private final DocumentService documentService;
+
+    public DocumentController(DocumentService documentService, JwtService ignoredJwtService) {
         this.documentService = documentService;
-        this.jwtService = jwtService;
     }
 
     @PostMapping("/upload-url")
     public ResponseEntity<UploadUrlResponse> generateUploadUrl(
-            @RequestHeader("Authorization") String authHeader,
+            Authentication authentication,
             @Valid @RequestBody UploadUrlRequest request
     ) {
-        String email = extractEmail(authHeader);
+        String email = resolveAuthenticatedEmail(authentication);
         UploadUrlResponse response = documentService.generateUploadUrl(
                 email, request.fileName(), request.fileType(), request.fileSize(), request.documentType());
         return ResponseEntity.ok(response);
@@ -41,87 +45,90 @@ public class DocumentController {
 
     @PostMapping("/{documentId}/confirm-upload")
     public ResponseEntity<Void> confirmUpload(
-            @RequestHeader("Authorization") String authHeader,
-            @PathVariable String documentId
+            Authentication authentication,
+            @PathVariable @Pattern(regexp = DOC_ID_REGEX, message = "Invalid document identifier") String documentId
     ) {
-        String email = extractEmail(authHeader);
+        String email = resolveAuthenticatedEmail(authentication);
         documentService.confirmUpload(email, documentId);
         return ResponseEntity.ok().build();
     }
 
     @GetMapping
     public ResponseEntity<Page<DocumentResponse>> getUserDocuments(
-            @RequestHeader("Authorization") String authHeader,
+            Authentication authentication,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "10") int size,
             @RequestParam(required = false) DocumentType documentType
     ) {
-        String email = extractEmail(authHeader);
-        return ResponseEntity.ok(documentService.getUserDocuments(email, page, size, documentType));
+        String email = resolveAuthenticatedEmail(authentication);
+        int safePage = Math.max(0, page);
+        int safeSize = Math.max(1, Math.min(size, MAX_PAGE_SIZE));
+        return ResponseEntity.ok(documentService.getUserDocuments(email, safePage, safeSize, documentType));
     }
 
     @GetMapping("/{documentId}")
     public ResponseEntity<DocumentResponse> getDocument(
-            @RequestHeader("Authorization") String authHeader,
-            @PathVariable String documentId
+            Authentication authentication,
+            @PathVariable @Pattern(regexp = DOC_ID_REGEX, message = "Invalid document identifier") String documentId
     ) {
-        String email = extractEmail(authHeader);
+        String email = resolveAuthenticatedEmail(authentication);
         return ResponseEntity.ok(documentService.getDocumentById(email, documentId));
     }
 
     @GetMapping("/{documentId}/status")
     public ResponseEntity<DocumentResponse> getStatus(
-            @RequestHeader("Authorization") String authHeader,
-            @PathVariable String documentId
+            Authentication authentication,
+            @PathVariable @Pattern(regexp = DOC_ID_REGEX, message = "Invalid document identifier") String documentId
     ) {
-        String email = extractEmail(authHeader);
+        String email = resolveAuthenticatedEmail(authentication);
         return ResponseEntity.ok(documentService.getDocumentStatus(email, documentId));
     }
 
     @DeleteMapping("/{documentId}")
     public ResponseEntity<Void> deleteDocument(
-            @RequestHeader("Authorization") String authHeader,
-            @PathVariable String documentId
+            Authentication authentication,
+            @PathVariable @Pattern(regexp = DOC_ID_REGEX, message = "Invalid document identifier") String documentId
     ) {
-        String email = extractEmail(authHeader);
+        String email = resolveAuthenticatedEmail(authentication);
         documentService.deleteDocument(email, documentId);
         return ResponseEntity.noContent().build();
     }
 
     @GetMapping("/{documentId}/download")
     public ResponseEntity<Map<String, String>> downloadDocument(
-            @RequestHeader("Authorization") String authHeader,
-            @PathVariable String documentId
+            Authentication authentication,
+            @PathVariable @Pattern(regexp = DOC_ID_REGEX, message = "Invalid document identifier") String documentId
     ) {
-        String email = extractEmail(authHeader);
+        String email = resolveAuthenticatedEmail(authentication);
         String downloadUrl = documentService.getDownloadUrl(email, documentId);
         return ResponseEntity.ok(Map.of("downloadUrl", downloadUrl));
     }
 
     @PostMapping("/{documentId}/retry")
     public ResponseEntity<Void> retryDocument(
-            @RequestHeader("Authorization") String authHeader,
-            @PathVariable String documentId
+            Authentication authentication,
+            @PathVariable @Pattern(regexp = DOC_ID_REGEX, message = "Invalid document identifier") String documentId
     ) {
-        String email = extractEmail(authHeader);
+        String email = resolveAuthenticatedEmail(authentication);
         documentService.retryDocument(email, documentId);
         return ResponseEntity.ok().build();
     }
 
     @GetMapping("/{documentId}/result")
     public ResponseEntity<DocumentResultResponse> getDocumentResult(
-            @RequestHeader("Authorization") String authHeader,
-            @PathVariable String documentId
+            Authentication authentication,
+            @PathVariable @Pattern(regexp = DOC_ID_REGEX, message = "Invalid document identifier") String documentId
     ) {
-        String email = extractEmail(authHeader);
+        String email = resolveAuthenticatedEmail(authentication);
         return ResponseEntity.ok(documentService.getDocumentResult(email, documentId));
     }
 
-    private String extractEmail(String authHeader) {
-        if (authHeader != null && authHeader.startsWith("Bearer ")) {
-            String token = authHeader.substring(7);
-            return jwtService.extractEmail(token);
+    private String resolveAuthenticatedEmail(Authentication authentication) {
+        if (authentication == null
+                || !authentication.isAuthenticated()
+                || "anonymousUser".equals(authentication.getPrincipal())) {
+            throw new BadCredentialsException("Authentication required");
         }
-        throw new RuntimeException("Invalid authorization header");
+        return authentication.getName();
     }
 }

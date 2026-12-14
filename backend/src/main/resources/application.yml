@@ -5,6 +5,10 @@ server:
 spring:
   application:
     name: document-processing-system
+  cloud:
+    aws:
+      region:
+        static: ${AWS_REGION:us-east-1}
   datasource:
     url: jdbc:postgresql://${DB_HOST:localhost}:${DB_PORT:5432}/${DB_NAME:document_db}
     username: ${DB_USERNAME:postgres}
@@ -41,6 +45,15 @@ app:
       textract-topic-arn: ${SNS_TEXTRACT_TOPIC_ARN:arn:aws:sns:us-east-1:123456789012:textract-completion-topic}
   cors:
     allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:5173,http://127.0.0.1:5173}
+  upload:
+    max-file-size-bytes: ${UPLOAD_MAX_FILE_SIZE_BYTES:52428800}
+    allowed-content-types:
+      - application/pdf
+      - image/png
+      - image/jpeg
+      - image/jpg
+  classification:
+    confidence-threshold: ${CLASSIFICATION_CONFIDENCE_THRESHOLD:0.70}
 
 management:
   endpoints:

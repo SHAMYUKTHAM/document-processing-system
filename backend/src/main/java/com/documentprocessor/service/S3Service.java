@@ -50,24 +50,36 @@ public class S3Service {
                     .build();
             s3Client.createBucket(createBucketRequest);
 
-            s3Client.putBucketPolicy(PutBucketPolicyRequest.builder()
+            s3Client.putPublicAccessBlock(PutPublicAccessBlockRequest.builder()
                     .bucket(bucketName)
-                    .policy("{\"Version\":\"2012-10-17\",\"Statement\":[{\"Sid\":\"PublicAccessBlock\",\"Effect\":\"Deny\",\"Principal\":\"*\",\"Action\":\"s3:*\",\"Resource\":\"arn:aws:s3:::" + bucketName + "/*\"}]}")
+                    .publicAccessBlockConfiguration(PublicAccessBlockConfiguration.builder()
+                            .blockPublicAcls(true)
+                            .ignorePublicAcls(true)
+                            .blockPublicPolicy(true)
+                            .restrictPublicBuckets(true)
+                            .build())
                     .build());
         }
     }
 
     public String generatePresignedPutUrl(String key, long contentLength) {
+        return generatePresignedPutUrl(key, null, contentLength);
+    }
+
+    public String generatePresignedPutUrl(String key, String contentType, long contentLength) {
         try {
-            PutObjectRequest putObjectRequest = PutObjectRequest.builder()
+            PutObjectRequest.Builder putBuilder = PutObjectRequest.builder()
                     .bucket(bucketName)
                     .key(key)
-                    .contentLength(contentLength)
-                    .build();
+                    .contentLength(contentLength);
+
+            if (contentType != null && !contentType.isBlank()) {
+                putBuilder.contentType(contentType);
+            }
 
             PresignedPutObjectRequest presignedRequest = s3Presigner.presignPutObject(
                     PutObjectPresignRequest.builder()
-                            .putObjectRequest(putObjectRequest)
+                            .putObjectRequest(putBuilder.build())
                             .signatureDuration(Duration.ofMinutes(15))
                             .build()
             );
@@ -124,7 +136,7 @@ public class S3Service {
                     .build();
             s3Client.headObject(headObjectRequest);
             return true;
-        } catch (NoSuchKeyException e) {
+        } catch (NoSuchKeyException | NoSuchBucketException e) {
             return false;
         }
     }

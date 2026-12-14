@@ -1,6 +1,7 @@
 package com.documentprocessor.dto;
 
 import com.documentprocessor.entity.Document.Status;
+import com.documentprocessor.entity.DocumentType;
 import java.time.LocalDateTime;
 
 public record DocumentResponse(
@@ -18,5 +19,10 @@ public record DocumentResponse(
         LocalDateTime uploadedAt,
         LocalDateTime processedAt,
         LocalDateTime createdAt,
-        LocalDateTime updatedAt
+        LocalDateTime updatedAt,
+        DocumentType requestedDocumentType,
+        DocumentType detectedDocumentType,
+        Double classificationConfidence,
+        boolean requiresManualReview,
+        String classificationReason
 ) {}

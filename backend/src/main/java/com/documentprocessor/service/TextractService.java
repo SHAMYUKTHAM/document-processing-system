@@ -32,14 +32,8 @@ public class TextractService {
 
             DetectDocumentTextResponse response = textractClient.detectDocumentText(request);
 
-            StringBuilder extractedText = new StringBuilder();
-            for (Block block : response.blocks()) {
-                if (block.blockType() == BlockType.WORD) {
-                    extractedText.append(block.text()).append(" ");
-                }
-            }
-
-            return new TextractResult(extractedText.toString().trim(), false, null);
+            String extractedText = extractBlocksText(response.blocks());
+            return new TextractResult(extractedText, false, null);
         } catch (SdkClientException e) {
             throw new RuntimeException("Failed to extract text from image: " + e.getMessage(), e);
         }
@@ -87,14 +81,8 @@ public class TextractService {
                 nextToken = paginationResponse.nextToken();
             }
 
-            StringBuilder extractedText = new StringBuilder();
-            for (Block block : allBlocks) {
-                if (block.blockType() == BlockType.WORD) {
-                    extractedText.append(block.text()).append(" ");
-                }
-            }
-
-            return new TextractResult(extractedText.toString().trim(), true, jobId);
+            String extractedText = extractBlocksText(allBlocks);
+            return new TextractResult(extractedText, true, jobId);
         } catch (SdkClientException e) {
             throw new RuntimeException("Failed to get async text detection result: " + e.getMessage(), e);
         }
@@ -111,6 +99,31 @@ public class TextractService {
         } catch (SdkClientException e) {
             throw new RuntimeException("Failed to get job status: " + e.getMessage(), e);
         }
+    }
+
+    private String extractBlocksText(List<Block> blocks) {
+        if (blocks == null || blocks.isEmpty()) {
+            return "";
+        }
+        StringBuilder lines = new StringBuilder();
+        for (Block block : blocks) {
+            if (block.blockType() == BlockType.LINE && block.text() != null && !block.text().isBlank()) {
+                if (!lines.isEmpty()) {
+                    lines.append('\n');
+                }
+                lines.append(block.text().trim());
+            }
+        }
+        if (!lines.isEmpty()) {
+            return lines.toString();
+        }
+        StringBuilder words = new StringBuilder();
+        for (Block block : blocks) {
+            if (block.blockType() == BlockType.WORD && block.text() != null && !block.text().isBlank()) {
+                words.append(block.text()).append(' ');
+            }
+        }
+        return words.toString().trim();
     }
 
     public record TextractResult(String extractedText, boolean isAsync, String jobId) {}

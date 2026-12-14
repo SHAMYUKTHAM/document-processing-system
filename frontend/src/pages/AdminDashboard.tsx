@@ -1,8 +1,9 @@
 import { useState, useEffect, useCallback } from 'react'
-import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer } from 'recharts'
+import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from 'recharts'
 import { adminApi } from '../api'
 import type { DocumentResponse } from '../api'
 import type { User } from '../types'
+import { useTheme } from '../hooks/useTheme'
 
 interface AdminStatsState {
   totalUsers: number
@@ -14,6 +15,7 @@ interface AdminStatsState {
 }
 
 export const AdminDashboard = () => {
+  const { isDark } = useTheme()
   const [users, setUsers] = useState<User[]>([])
   const [documents, setDocuments] = useState<DocumentResponse[]>([])
   const [stats, setStats] = useState<AdminStatsState>({
@@ -75,115 +77,144 @@ export const AdminDashboard = () => {
 
   if (loading) {
     return (
-      <div className="py-12 flex items-center justify-center">
+      <div className="py-16 flex items-center justify-center">
         <div className="text-center">
-          <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-indigo-600 mx-auto mb-4" />
-          <p className="text-gray-600">Loading admin dashboard...</p>
+          <div className="animate-spin rounded-full h-10 w-10 border-2 border-blue-600 border-t-transparent mx-auto mb-3" />
+          <p className="text-sm text-slate-500 dark:text-slate-400">Loading admin dashboard...</p>
         </div>
       </div>
     )
   }
 
+  const axisColor = isDark ? '#94a3b8' : '#64748b'
+  const gridColor = isDark ? '#1e293b' : '#e2e8f0'
+
   return (
-    <div className="py-6">
-      <div className="container mx-auto px-4">
-        <div className="flex justify-between items-center mb-6">
-          <div>
-            <h1 className="text-3xl font-bold text-gray-800 mb-1">Admin Dashboard</h1>
-            <p className="text-gray-600">System overview and management ({users.length} users)</p>
-          </div>
+    <div className="space-y-6">
+      <div>
+        <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 dark:text-white">
+          Admin Dashboard
+        </h1>
+        <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
+          System overview and management ({users.length} users)
+        </p>
+      </div>
+
+      {error && (
+        <div className="p-4 bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 rounded-xl text-sm text-red-700 dark:text-red-300">
+          {error}
         </div>
+      )}
 
-        {error && (
-          <div className="mb-6 p-4 bg-red-50 border border-red-200 rounded-lg text-sm text-red-700">
-            {error}
-          </div>
-        )}
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+        <StatCard
+          label="Total Users"
+          value={stats.totalUsers}
+          icon="bi bi-people"
+          color="text-blue-600 bg-blue-50 dark:text-blue-400 dark:bg-blue-950/60"
+        />
+        <StatCard
+          label="Total Documents"
+          value={stats.totalDocuments}
+          icon="bi bi-collection"
+          color="text-blue-600 bg-sky-50 dark:text-sky-400 dark:bg-sky-950/60"
+        />
+        <StatCard
+          label="Failed"
+          value={stats.failedDocuments}
+          icon="bi bi-x-circle"
+          color="text-red-600 bg-red-50 dark:text-red-400 dark:bg-red-950/60"
+        />
+      </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 mb-6">
-          <StatCard
-            label="Total Users"
-            value={stats.totalUsers}
-            icon="bi bi-people"
-            color="text-blue-600 bg-blue-50 border-blue-200"
-          />
-          <StatCard
-            label="Total Documents"
-            value={stats.totalDocuments}
-            icon="bi bi-collection"
-            color="text-indigo-600 bg-indigo-50 border-indigo-200"
-          />
-          <StatCard
-            label="Failed"
-            value={stats.failedDocuments}
-            icon="bi bi-x-circle"
-            color="text-red-600 bg-red-50 border-red-200"
-          />
+      <div className="bg-white dark:bg-slate-900 p-6 rounded-xl shadow-xs border border-slate-200 dark:border-slate-800">
+        <h2 className="text-base font-semibold text-slate-900 dark:text-white mb-4">
+          System Activity
+        </h2>
+        <div className="h-64 w-full">
+          <ResponsiveContainer width="100%" height="100%">
+            <BarChart
+              data={[
+                { name: 'Users', value: stats.totalUsers },
+                { name: 'Documents', value: stats.totalDocuments },
+                { name: 'Pending', value: stats.pendingDocuments },
+                { name: 'Processing', value: stats.processingDocuments },
+                { name: 'Completed', value: stats.completedDocuments },
+                { name: 'Failed', value: stats.failedDocuments },
+              ]}
+            >
+              <CartesianGrid strokeDasharray="3 3" stroke={gridColor} vertical={false} />
+              <XAxis dataKey="name" tick={{ fill: axisColor, fontSize: 12 }} axisLine={{ stroke: gridColor }} />
+              <YAxis allowDecimals={false} tick={{ fill: axisColor, fontSize: 12 }} axisLine={{ stroke: gridColor }} />
+              <Tooltip
+                contentStyle={{
+                  backgroundColor: isDark ? '#0f172a' : '#ffffff',
+                  borderColor: isDark ? '#334155' : '#e2e8f0',
+                  borderRadius: '0.5rem',
+                  color: isDark ? '#f8fafc' : '#0f172a',
+                }}
+              />
+              <Bar dataKey="value" fill="#2563eb" radius={[6, 6, 0, 0]} maxBarSize={48} />
+            </BarChart>
+          </ResponsiveContainer>
         </div>
+      </div>
 
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-6">
-          <div className="bg-white p-6 rounded-lg shadow-sm lg:col-span-2">
-            <h2 className="text-lg font-semibold text-gray-800 mb-4">System Activity</h2>
-            <div className="h-64 w-full">
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart
-                  data={[
-                    { name: 'Users', value: stats.totalUsers },
-                    { name: 'Documents', value: stats.totalDocuments },
-                    { name: 'Pending', value: stats.pendingDocuments },
-                    { name: 'Processing', value: stats.processingDocuments },
-                    { name: 'Completed', value: stats.completedDocuments },
-                    { name: 'Failed', value: stats.failedDocuments },
-                  ]}
-                >
-                  <XAxis dataKey="name" />
-                  <YAxis allowDecimals={false} />
-                  <Tooltip />
-                  <Bar dataKey="value" fill="#4f46e5" radius={[4, 4, 0, 0]} />
-                </BarChart>
-              </ResponsiveContainer>
-            </div>
-          </div>
-        </div>
-
-        <div className="bg-white p-6 rounded-lg shadow-sm">
-          <h2 className="text-lg font-semibold text-gray-800 mb-4">Failed Documents</h2>
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse">
-              <thead>
-                <tr className="border-b border-gray-200">
-                  <th className="pb-3 text-sm font-medium text-gray-600">Document ID</th>
-                  <th className="pb-3 text-sm font-medium text-gray-600">File Name</th>
-                  <th className="pb-3 text-sm font-medium text-gray-600">Error</th>
-                  <th className="pb-3 text-sm font-medium text-gray-600">Retry Count</th>
-                  <th className="pb-3 text-sm font-medium text-gray-600">Action</th>
-                </tr>
-              </thead>
-              <tbody>
-                {documents
-                  .filter((d) => d.status === 'FAILED')
-                  .map((doc) => (
-                    <tr key={doc.id} className="border-b border-gray-100">
-                      <td className="py-3">{doc.documentId}</td>
-                      <td className="py-3">{doc.fileName}</td>
-                      <td className="py-3 text-sm text-gray-600">
-                        {doc.errorMessage || 'Unknown error'}
-                      </td>
-                      <td className="py-3 text-sm text-gray-600">{doc.retryCount}</td>
-                      <td className="py-3">
-                        <button
-                          type="button"
-                          className="px-2 py-1 text-xs bg-amber-100 text-amber-700 rounded hover:bg-amber-200"
-                          onClick={() => handleRetry(doc.documentId)}
-                        >
-                          Retry
-                        </button>
-                      </td>
-                    </tr>
-                  ))}
-              </tbody>
-            </table>
-          </div>
+      <div className="bg-white dark:bg-slate-900 p-6 rounded-xl shadow-xs border border-slate-200 dark:border-slate-800">
+        <h2 className="text-base font-semibold text-slate-900 dark:text-white mb-4">
+          Failed Documents
+        </h2>
+        <div className="overflow-x-auto">
+          <table className="w-full text-left border-collapse min-w-[600px]">
+            <thead>
+              <tr className="border-b border-slate-200 dark:border-slate-800">
+                <th className="pb-3 text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                  Document ID
+                </th>
+                <th className="pb-3 text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                  File Name
+                </th>
+                <th className="pb-3 text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                  Error
+                </th>
+                <th className="pb-3 text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                  Retry Count
+                </th>
+                <th className="pb-3 text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 text-right">
+                  Action
+                </th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+              {documents
+                .filter((d) => d.status === 'FAILED')
+                .map((doc) => (
+                  <tr key={doc.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/50">
+                    <td className="py-3 pr-3 text-xs font-mono text-slate-600 dark:text-slate-400">
+                      {doc.documentId}
+                    </td>
+                    <td className="py-3 pr-3 text-sm font-medium text-slate-900 dark:text-slate-100">
+                      {doc.fileName}
+                    </td>
+                    <td className="py-3 pr-3 text-xs text-slate-600 dark:text-slate-400">
+                      {doc.errorMessage || 'Unknown error'}
+                    </td>
+                    <td className="py-3 pr-3 text-xs text-slate-600 dark:text-slate-400">
+                      {doc.retryCount}
+                    </td>
+                    <td className="py-3 text-right">
+                      <button
+                        type="button"
+                        className="px-2.5 py-1 text-xs font-medium bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300 rounded-md hover:bg-amber-200 dark:hover:bg-amber-900/60"
+                        onClick={() => handleRetry(doc.documentId)}
+                      >
+                        Retry
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+            </tbody>
+          </table>
         </div>
       </div>
     </div>
@@ -202,13 +233,13 @@ const StatCard = ({
   color: string
 }) => {
   return (
-    <div className="bg-white p-4 rounded-lg shadow-sm border border-gray-100">
+    <div className="bg-white dark:bg-slate-900 p-5 rounded-xl shadow-xs border border-slate-200 dark:border-slate-800">
       <div className="flex items-center justify-between">
         <div>
-          <p className="text-sm text-gray-500 mb-1">{label}</p>
-          <p className="text-2xl font-bold text-gray-800">{value}</p>
+          <p className="text-xs font-medium text-slate-500 dark:text-slate-400">{label}</p>
+          <p className="text-2xl font-bold text-slate-900 dark:text-white mt-1">{value}</p>
         </div>
-        <div className={`w-8 h-8 rounded-full flex items-center justify-center ${color}`}>
+        <div className={`w-10 h-10 rounded-lg flex items-center justify-center text-lg ${color}`}>
           <i className={icon} />
         </div>
       </div>

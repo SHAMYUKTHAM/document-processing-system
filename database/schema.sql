@@ -44,6 +44,10 @@ CREATE TABLE documents (
     error_message TEXT,
     retry_count INTEGER NOT NULL DEFAULT 0,
     textract_job_id VARCHAR(255),
+    requested_document_type VARCHAR(50) NOT NULL DEFAULT 'AUTO',
+    detected_document_type VARCHAR(50),
+    classification_confidence DOUBLE PRECISION,
+    version BIGINT NOT NULL DEFAULT 0,
     uploaded_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
     processed_at TIMESTAMP WITH TIME ZONE,
     created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -58,6 +62,7 @@ CREATE INDEX idx_documents_uploaded_at ON documents(uploaded_at DESC);
 CREATE INDEX idx_documents_file_type ON documents(file_type);
 CREATE INDEX idx_documents_retry_count ON documents(retry_count);
 CREATE INDEX idx_documents_textract_job_id ON documents(textract_job_id);
+CREATE INDEX idx_documents_detected_document_type ON documents(detected_document_type);
 
 -- -----------------------------------------------------------------------------
 -- TABLE 3: document_results
@@ -68,6 +73,9 @@ CREATE TABLE document_results (
     document_id BIGINT NOT NULL UNIQUE REFERENCES documents(id) ON DELETE CASCADE,
     extracted_text TEXT NOT NULL,
     extraction_metadata JSONB DEFAULT '{}'::jsonb,
+    document_type VARCHAR(50) NOT NULL DEFAULT 'OTHER',
+    schema_version VARCHAR(20) DEFAULT '1.0',
+    extraction_status VARCHAR(30),
     created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 

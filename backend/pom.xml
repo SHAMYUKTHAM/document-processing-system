@@ -129,6 +129,13 @@
             <scope>runtime</scope>
         </dependency>
 
+        <!-- H2 embedded database (dev profile) -->
+        <dependency>
+            <groupId>com.h2database</groupId>
+            <artifactId>h2</artifactId>
+            <scope>runtime</scope>
+        </dependency>
+
         <!-- Jackson for JSON processing -->
         <dependency>
             <groupId>com.fasterxml.jackson.datatype</groupId>

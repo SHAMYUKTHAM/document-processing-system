@@ -2,28 +2,49 @@ package com.documentprocessor.service;
 
 import com.documentprocessor.dto.DashboardStats;
 import com.documentprocessor.dto.DocumentResponse;
+import com.documentprocessor.dto.DocumentResultResponse;
 import com.documentprocessor.dto.UserSummaryResponse;
 import com.documentprocessor.entity.Document;
+import com.documentprocessor.entity.DocumentType;
 import com.documentprocessor.repository.DocumentRepository;
 import com.documentprocessor.repository.UserRepository;
+import jakarta.persistence.criteria.Predicate;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
+import org.springframework.data.jpa.domain.Specification;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 
 @Service
 public class AdminService {
 
     private final DocumentRepository documentRepository;
     private final UserRepository userRepository;
+    private final DocumentService documentService;
+    private final DocumentClassificationService classificationService;
 
-    public AdminService(DocumentRepository documentRepository, UserRepository userRepository) {
+    public AdminService(DocumentRepository documentRepository,
+                        UserRepository userRepository,
+                        DocumentService documentService) {
+        this(documentRepository, userRepository, documentService, new DocumentClassificationService());
+    }
+
+    @Autowired
+    public AdminService(DocumentRepository documentRepository,
+                        UserRepository userRepository,
+                        DocumentService documentService,
+                        DocumentClassificationService classificationService) {
         this.documentRepository = documentRepository;
         this.userRepository = userRepository;
+        this.documentService = documentService;
+        this.classificationService = classificationService;
     }
 
     @Transactional(readOnly = true)
@@ -38,21 +59,39 @@ public class AdminService {
     public Page<DocumentResponse> getAllDocuments(int page, int size,
                                                   Document.Status status,
                                                   String fileType) {
+        return getAllDocuments(page, size, status, fileType, null);
+    }
+
+    @Transactional(readOnly = true)
+    public Page<DocumentResponse> getAllDocuments(int page, int size,
+                                                  Document.Status status,
+                                                  String fileType,
+                                                  DocumentType documentType) {
         Pageable pageable = PageRequest.of(page, size, Sort.by("uploadedAt").descending());
-        Page<Document> documents;
-
         boolean hasFileType = fileType != null && !fileType.isBlank();
-        if (status != null && hasFileType) {
-            documents = documentRepository.findByStatusAndFileTypeContainingIgnoreCase(status, fileType, pageable);
-        } else if (status != null) {
-            documents = documentRepository.findByStatus(status, pageable);
-        } else if (hasFileType) {
-            documents = documentRepository.findByFileTypeContainingIgnoreCase(fileType, pageable);
-        } else {
-            documents = documentRepository.findAll(pageable);
-        }
 
-        return documents.map(this::mapToResponse);
+        Specification<Document> spec = (root, query, cb) -> {
+            List<Predicate> predicates = new ArrayList<>();
+            if (status != null) {
+                predicates.add(cb.equal(root.get("status"), status));
+            }
+            if (hasFileType) {
+                String pattern = "%" + fileType.trim().toLowerCase(Locale.ROOT) + "%";
+                predicates.add(cb.like(cb.lower(root.get("fileType")), pattern));
+            }
+            if (documentType != null) {
+                predicates.add(cb.or(
+                        cb.equal(root.get("detectedDocumentType"), documentType),
+                        cb.and(
+                                cb.isNull(root.get("detectedDocumentType")),
+                                cb.equal(root.get("requestedDocumentType"), documentType)
+                        )
+                ));
+            }
+            return cb.and(predicates.toArray(Predicate[]::new));
+        };
+
+        return documentRepository.findAll(spec, pageable).map(this::mapToResponse);
     }
 
     @Transactional(readOnly = true)
@@ -69,19 +108,16 @@ public class AdminService {
         return mapToResponse(document);
     }
 
+    @Transactional(readOnly = true)
+    public DocumentResultResponse getDocumentResult(String idOrDocumentId) {
+        Document document = findByIdOrDocumentId(idOrDocumentId);
+        return documentService.buildDocumentResultResponse(document);
+    }
+
     @Transactional
     public void retryDocument(String idOrDocumentId) {
         Document document = findByIdOrDocumentId(idOrDocumentId);
-
-        if (document.getStatus() != Document.Status.FAILED) {
-            throw new RuntimeException("Only failed documents can be retried");
-        }
-
-        document.setStatus(Document.Status.PENDING);
-        document.setErrorMessage(null);
-        document.setTextractJobId(null);
-        document.setRetryCount(document.getRetryCount() + 1);
-        documentRepository.save(document);
+        documentService.resetDocumentForRetry(document);
     }
 
     private Document findByIdOrDocumentId(String idOrDocumentId) {
@@ -120,6 +156,12 @@ public class AdminService {
         if (document == null) {
             return null;
         }
+        var summary = classificationService.summarizePersisted(
+                document.getStatus(),
+                document.getRequestedDocumentType(),
+                document.getDetectedDocumentType(),
+                document.getClassificationConfidence()
+        );
         return new DocumentResponse(
                 document.getId(),
                 document.getDocumentId(),
@@ -135,7 +177,12 @@ public class AdminService {
                 document.getUploadedAt(),
                 document.getProcessedAt(),
                 document.getCreatedAt(),
-                document.getUpdatedAt()
+                document.getUpdatedAt(),
+                document.getRequestedDocumentType(),
+                document.getDetectedDocumentType(),
+                document.getClassificationConfidence(),
+                summary.requiresManualReview(),
+                summary.classificationReason()
         );
     }
 }

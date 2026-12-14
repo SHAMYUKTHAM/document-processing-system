@@ -4,6 +4,7 @@ import com.documentprocessor.dto.DocumentResponse;
 import com.documentprocessor.dto.DocumentResultResponse;
 import com.documentprocessor.dto.UploadUrlRequest;
 import com.documentprocessor.dto.UploadUrlResponse;
+import com.documentprocessor.entity.DocumentType;
 import com.documentprocessor.security.JwtService;
 import com.documentprocessor.service.DocumentService;
 import jakarta.validation.Valid;
@@ -34,7 +35,7 @@ public class DocumentController {
     ) {
         String email = extractEmail(authHeader);
         UploadUrlResponse response = documentService.generateUploadUrl(
-                email, request.fileName(), request.fileType(), request.fileSize());
+                email, request.fileName(), request.fileType(), request.fileSize(), request.documentType());
         return ResponseEntity.ok(response);
     }
 
@@ -52,10 +53,11 @@ public class DocumentController {
     public ResponseEntity<Page<DocumentResponse>> getUserDocuments(
             @RequestHeader("Authorization") String authHeader,
             @RequestParam(defaultValue = "0") int page,
-            @RequestParam(defaultValue = "10") int size
+            @RequestParam(defaultValue = "10") int size,
+            @RequestParam(required = false) DocumentType documentType
     ) {
         String email = extractEmail(authHeader);
-        return ResponseEntity.ok(documentService.getUserDocuments(email, page, size));
+        return ResponseEntity.ok(documentService.getUserDocuments(email, page, size, documentType));
     }
 
     @GetMapping("/{documentId}")

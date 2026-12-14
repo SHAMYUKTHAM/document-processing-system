@@ -14,7 +14,8 @@ import java.time.LocalDateTime;
         @Index(name = "idx_documents_uploaded_at", columnList = "uploaded_at DESC"),
         @Index(name = "idx_documents_file_type", columnList = "file_type"),
         @Index(name = "idx_documents_retry_count", columnList = "retry_count"),
-        @Index(name = "idx_documents_textract_job_id", columnList = "textract_job_id")
+        @Index(name = "idx_documents_textract_job_id", columnList = "textract_job_id"),
+        @Index(name = "idx_documents_detected_document_type", columnList = "detected_document_type")
 })
 public class Document {
 
@@ -57,6 +58,21 @@ public class Document {
     @Column(name = "textract_job_id")
     private String textractJobId;
 
+    @Enumerated(EnumType.STRING)
+    @Column(name = "requested_document_type", nullable = false, length = 50, columnDefinition = "varchar(50) default 'AUTO'")
+    private DocumentType requestedDocumentType = DocumentType.AUTO;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "detected_document_type", length = 50)
+    private DocumentType detectedDocumentType;
+
+    @Column(name = "classification_confidence")
+    private Double classificationConfidence;
+
+    @Version
+    @Column(name = "version", nullable = false, columnDefinition = "bigint default 0")
+    private Long version;
+
     @Column(name = "uploaded_at", nullable = false)
     private LocalDateTime uploadedAt;
 
@@ -90,10 +106,23 @@ public class Document {
         this.errorMessage = errorMessage;
         this.retryCount = retryCount != null ? retryCount : 0;
         this.textractJobId = textractJobId;
+        this.requestedDocumentType = DocumentType.AUTO;
         this.uploadedAt = uploadedAt;
         this.processedAt = processedAt;
         this.createdAt = createdAt;
         this.updatedAt = updatedAt;
+    }
+
+    public Document(Long id, String documentId, User user, String fileName, String fileType, Long fileSize,
+                    String s3Bucket, String s3Key, Status status, String errorMessage, Integer retryCount,
+                    String textractJobId, DocumentType requestedDocumentType, DocumentType detectedDocumentType,
+                    Double classificationConfidence, LocalDateTime uploadedAt, LocalDateTime processedAt,
+                    LocalDateTime createdAt, LocalDateTime updatedAt) {
+        this(id, documentId, user, fileName, fileType, fileSize, s3Bucket, s3Key, status, errorMessage, retryCount,
+                textractJobId, uploadedAt, processedAt, createdAt, updatedAt);
+        this.requestedDocumentType = requestedDocumentType != null ? requestedDocumentType : DocumentType.AUTO;
+        this.detectedDocumentType = detectedDocumentType;
+        this.classificationConfidence = classificationConfidence;
     }
 
     public static Builder builder() {
@@ -136,6 +165,32 @@ public class Document {
     public String getTextractJobId() { return textractJobId; }
     public void setTextractJobId(String textractJobId) { this.textractJobId = textractJobId; }
 
+    public DocumentType getRequestedDocumentType() {
+        return requestedDocumentType != null ? requestedDocumentType : DocumentType.AUTO;
+    }
+    public void setRequestedDocumentType(DocumentType requestedDocumentType) {
+        this.requestedDocumentType = requestedDocumentType != null ? requestedDocumentType : DocumentType.AUTO;
+    }
+
+    public DocumentType getDetectedDocumentType() { return detectedDocumentType; }
+    public void setDetectedDocumentType(DocumentType detectedDocumentType) { this.detectedDocumentType = detectedDocumentType; }
+
+    public Double getClassificationConfidence() { return classificationConfidence; }
+    public void setClassificationConfidence(Double classificationConfidence) { this.classificationConfidence = classificationConfidence; }
+
+    public Long getVersion() { return version; }
+    public void setVersion(Long version) { this.version = version; }
+
+    @PrePersist
+    protected void applyDefaults() {
+        if (this.requestedDocumentType == null) {
+            this.requestedDocumentType = DocumentType.AUTO;
+        }
+        if (this.retryCount == null) {
+            this.retryCount = 0;
+        }
+    }
+
     public LocalDateTime getUploadedAt() { return uploadedAt; }
     public void setUploadedAt(LocalDateTime uploadedAt) { this.uploadedAt = uploadedAt; }
 
@@ -172,6 +227,9 @@ public class Document {
         private String errorMessage;
         private Integer retryCount = 0;
         private String textractJobId;
+        private DocumentType requestedDocumentType = DocumentType.AUTO;
+        private DocumentType detectedDocumentType;
+        private Double classificationConfidence;
         private LocalDateTime uploadedAt;
         private LocalDateTime processedAt;
         private LocalDateTime createdAt;
@@ -189,6 +247,18 @@ public class Document {
         public Builder errorMessage(String errorMessage) { this.errorMessage = errorMessage; return this; }
         public Builder retryCount(Integer retryCount) { this.retryCount = retryCount; return this; }
         public Builder textractJobId(String textractJobId) { this.textractJobId = textractJobId; return this; }
+        public Builder requestedDocumentType(DocumentType requestedDocumentType) {
+            this.requestedDocumentType = requestedDocumentType != null ? requestedDocumentType : DocumentType.AUTO;
+            return this;
+        }
+        public Builder detectedDocumentType(DocumentType detectedDocumentType) {
+            this.detectedDocumentType = detectedDocumentType;
+            return this;
+        }
+        public Builder classificationConfidence(Double classificationConfidence) {
+            this.classificationConfidence = classificationConfidence;
+            return this;
+        }
         public Builder uploadedAt(LocalDateTime uploadedAt) { this.uploadedAt = uploadedAt; return this; }
         public Builder processedAt(LocalDateTime processedAt) { this.processedAt = processedAt; return this; }
         public Builder createdAt(LocalDateTime createdAt) { this.createdAt = createdAt; return this; }
@@ -196,7 +266,8 @@ public class Document {
 
         public Document build() {
             return new Document(id, documentId, user, fileName, fileType, fileSize, s3Bucket, s3Key, status,
-                    errorMessage, retryCount, textractJobId, uploadedAt, processedAt, createdAt, updatedAt);
+                    errorMessage, retryCount, textractJobId, requestedDocumentType, detectedDocumentType,
+                    classificationConfidence, uploadedAt, processedAt, createdAt, updatedAt);
         }
     }
 }

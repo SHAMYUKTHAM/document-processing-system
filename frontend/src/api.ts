@@ -5,6 +5,7 @@ import type {
   UploadUrlResponse,
   DocumentResultResponse,
   DashboardStats,
+  DocumentType,
 } from './types'
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8080/api/v1'
@@ -61,6 +62,11 @@ export interface DocumentResponse {
   processedAt?: string
   s3Key?: string
   textractJobId?: string
+  requestedDocumentType?: DocumentType
+  detectedDocumentType?: DocumentType | null
+  classificationConfidence?: number | null
+  requiresManualReview?: boolean
+  classificationReason?: string | null
 }
 
 export const authApi = {
@@ -78,23 +84,37 @@ export const documentApi = {
   generateUploadUrl: (
     fileName: string,
     fileType: string,
-    fileSize: number
+    fileSize: number,
+    documentType?: DocumentType
   ): Promise<UploadUrlResponse> =>
-    api.post<UploadUrlResponse>('/documents/upload-url', { fileName, fileType, fileSize }).then((res) => res.data),
+    api
+      .post<UploadUrlResponse>('/documents/upload-url', {
+        fileName,
+        fileType,
+        fileSize,
+        ...(documentType ? { documentType } : {}),
+      })
+      .then((res) => res.data),
 
   confirmUpload: (documentId: string): Promise<void> =>
     api.post(`/documents/${documentId}/confirm-upload`).then(() => undefined),
 
   getUserDocuments: (
     page = 0,
-    size = 10
+    size = 10,
+    documentType?: DocumentType
   ): Promise<{ content: DocumentResponse[]; totalElements: number }> =>
-    api.get<{ content: DocumentResponse[]; totalElements: number }>('/documents', {
-      params: { page, size },
-    }).then((res) => res.data),
+    api
+      .get<{ content: DocumentResponse[]; totalElements: number }>('/documents', {
+        params: { page, size, ...(documentType ? { documentType } : {}) },
+      })
+      .then((res) => res.data),
 
   getDocument: (documentId: string): Promise<DocumentResponse> =>
     api.get<DocumentResponse>(`/documents/${documentId}`).then((res) => res.data),
+
+  getDocumentStatus: (documentId: string): Promise<DocumentResponse> =>
+    api.get<DocumentResponse>(`/documents/${documentId}/status`).then((res) => res.data),
 
   deleteDocument: (documentId: string): Promise<void> =>
     api.delete(`/documents/${documentId}`).then(() => undefined),

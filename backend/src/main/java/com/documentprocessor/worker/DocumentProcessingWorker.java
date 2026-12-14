@@ -1,21 +1,24 @@
 package com.documentprocessor.worker;
 
+import com.documentprocessor.dto.DocumentClassificationResult;
 import com.documentprocessor.dto.ProcessingEvent;
 import com.documentprocessor.entity.Document;
-import com.documentprocessor.entity.DocumentResult;
 import com.documentprocessor.repository.DocumentRepository;
 import com.documentprocessor.repository.DocumentResultRepository;
+import com.documentprocessor.service.DocumentService;
 import com.documentprocessor.service.S3Service;
 import com.documentprocessor.service.TextractService;
 import com.documentprocessor.service.TextractService.TextractResult;
 import io.awspring.cloud.sqs.annotation.SqsListener;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.orm.ObjectOptimisticLockingFailureException;
 import org.springframework.stereotype.Component;
 
-import java.time.LocalDateTime;
+import java.util.Locale;
 
 @Component
 @ConditionalOnProperty(name = "app.aws.sqs.listener.enabled", havingValue = "true", matchIfMissing = true)
@@ -24,27 +27,42 @@ public class DocumentProcessingWorker {
     private static final Logger logger = LoggerFactory.getLogger(DocumentProcessingWorker.class);
 
     private final DocumentRepository documentRepository;
-    private final DocumentResultRepository documentResultRepository;
     private final S3Service s3Service;
     private final TextractService textractService;
+    private final DocumentService documentService;
 
-    @Value("${app.aws.s3.bucket}")
+    @Value("${app.aws.s3.bucket:}")
     private String bucketName;
 
     public DocumentProcessingWorker(DocumentRepository documentRepository,
-                                    DocumentResultRepository documentResultRepository,
+                                    DocumentResultRepository ignoredResultRepository,
                                     S3Service s3Service,
-                                    TextractService textractService) {
+                                    TextractService textractService,
+                                    DocumentService documentService) {
+        this(documentRepository, s3Service, textractService, documentService);
+    }
+
+    @Autowired
+    public DocumentProcessingWorker(DocumentRepository documentRepository,
+                                    S3Service s3Service,
+                                    TextractService textractService,
+                                    DocumentService documentService) {
         this.documentRepository = documentRepository;
-        this.documentResultRepository = documentResultRepository;
         this.s3Service = s3Service;
         this.textractService = textractService;
+        this.documentService = documentService;
     }
 
     @SqsListener("${app.aws.sqs.processing-queue-url:}")
     public void processDocument(ProcessingEvent event) {
+        if (event == null || event.documentId() == null || event.documentId().isBlank()) {
+            logger.warn("Received invalid empty processing event");
+            return;
+        }
+
         logger.info("Processing document: {}", event.documentId());
 
+        boolean claimed = false;
         try {
             Document document = documentRepository.findByDocumentId(event.documentId())
                     .orElse(null);
@@ -64,46 +82,61 @@ public class DocumentProcessingWorker {
                 return;
             }
 
-            document.setStatus(Document.Status.PROCESSING);
-            document.setProcessedAt(LocalDateTime.now());
-            documentRepository.save(document);
+            claimed = documentService.claimForProcessing(event.documentId());
+            if (!claimed) {
+                logger.info("Document already claimed or not in PENDING state: {}", event.documentId());
+                return;
+            }
 
-            logger.info("Document status updated to PROCESSING: {}", event.documentId());
+            logger.info("Document status atomically claimed as PROCESSING: {}", event.documentId());
 
-            byte[] fileContent = s3Service.getObjectBytes(event.s3Key());
+            String rawFileType = (event.fileType() != null && !event.fileType().isBlank())
+                    ? event.fileType()
+                    : document.getFileType();
 
-            String fileType = event.fileType().toLowerCase();
+            if (rawFileType == null || rawFileType.isBlank()) {
+                throw new IllegalArgumentException("Missing fileType for document: " + event.documentId());
+            }
+
+            String normalizedFileType = rawFileType.trim().toLowerCase(Locale.ROOT);
+            String s3Key = (event.s3Key() != null && !event.s3Key().isBlank())
+                    ? event.s3Key()
+                    : document.getS3Key();
+            String s3Bucket = (event.bucketName() != null && !event.bucketName().isBlank())
+                    ? event.bucketName()
+                    : document.getS3Bucket();
+
             TextractResult result;
-
-            if (fileType.contains("pdf")) {
-                String jobId = textractService.startDocumentTextDetectionFromS3(
-                        event.bucketName(), event.s3Key());
-                document.setTextractJobId(jobId);
-                documentRepository.save(document);
+            if (normalizedFileType.contains("pdf")) {
+                String jobId = textractService.startDocumentTextDetectionFromS3(s3Bucket, s3Key);
+                documentService.attachTextractJobId(event.documentId(), jobId);
                 logger.info("Started async Textract job for PDF: {}", jobId);
 
                 result = pollForTextractResult(jobId, event.documentId());
+            } else if (normalizedFileType.startsWith("image/")) {
+                byte[] fileContent = s3Service.getObjectBytes(s3Key);
+                result = textractService.extractTextFromImage(fileContent, normalizedFileType);
             } else {
-                result = textractService.extractTextFromImage(fileContent, fileType);
+                throw new IllegalArgumentException("Unsupported file type for processing: " + rawFileType);
             }
 
-            DocumentResult documentResult = DocumentResult.builder()
-                    .document(document)
-                    .extractedText(result.extractedText())
-                    .extractionMetadata("{}")
-                    .build();
+            DocumentClassificationResult classification =
+                    documentService.saveClassifiedResult(event.documentId(), result.extractedText());
 
-            documentResultRepository.save(documentResult);
+            logger.info("Document {} classified as {} (confidence={}, manualReview={})",
+                    event.documentId(),
+                    classification.detectedDocumentType(),
+                    classification.classificationConfidence(),
+                    classification.requiresManualReview());
 
-            document.setStatus(Document.Status.COMPLETED);
-            document.setErrorMessage(null);
-            documentRepository.save(document);
-
-            logger.info("Document successfully processed: {}", event.documentId());
-
+        } catch (ObjectOptimisticLockingFailureException e) {
+            logger.warn("Concurrent state update detected while processing document {}; skipping failure overwrite",
+                    event.documentId(), e);
         } catch (Exception e) {
             logger.error("Error processing document: " + event.documentId(), e);
-            handleError(event.documentId(), e);
+            if (claimed) {
+                handleError(event.documentId(), e);
+            }
         }
     }
 
@@ -136,12 +169,11 @@ public class DocumentProcessingWorker {
     }
 
     private void handleError(String documentId, Exception e) {
-        Document document = documentRepository.findByDocumentId(documentId).orElse(null);
-        if (document != null) {
-            document.setStatus(Document.Status.FAILED);
-            document.setErrorMessage(e.getMessage());
-            documentRepository.save(document);
+        boolean updated = documentService.markProcessingFailed(documentId, e.getMessage());
+        if (updated) {
+            logger.error("Document marked as FAILED: {}", documentId);
+        } else {
+            logger.warn("Skipped marking document {} as FAILED because it is no longer PROCESSING", documentId);
         }
-        logger.error("Document marked as FAILED: {}", documentId);
     }
 }

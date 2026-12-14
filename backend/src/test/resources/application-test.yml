@@ -1,0 +1,39 @@
+spring:
+  cloud:
+    aws:
+      region:
+        static: us-east-1
+      sqs:
+        enabled: false
+  datasource:
+    url: jdbc:h2:mem:phase1testdb;MODE=PostgreSQL;DB_CLOSE_DELAY=-1
+    driver-class-name: org.h2.Driver
+    username: sa
+    password:
+  jpa:
+    hibernate:
+      ddl-auto: create-drop
+    properties:
+      hibernate:
+        dialect: org.hibernate.dialect.H2Dialect
+
+app:
+  jwt:
+    secret: testSecretKeyForSigningTokensAtLeast256CharactersLongForHS256AlgorithmUsedInAutomatedTestsOnly
+    expirationMs: 86400000
+  aws:
+    region: us-east-1
+    s3:
+      bucket: test-bucket
+    sqs:
+      listener:
+        enabled: false
+  upload:
+    max-file-size-bytes: 52428800
+    allowed-content-types:
+      - application/pdf
+      - image/png
+      - image/jpeg
+      - image/jpg
+  classification:
+    confidence-threshold: 0.70

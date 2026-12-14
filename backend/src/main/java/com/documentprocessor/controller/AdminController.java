@@ -1,8 +1,11 @@
 package com.documentprocessor.controller;
 
+import com.documentprocessor.dto.DashboardStats;
 import com.documentprocessor.dto.DocumentResponse;
+import com.documentprocessor.dto.DocumentResultResponse;
 import com.documentprocessor.dto.UserSummaryResponse;
 import com.documentprocessor.entity.Document.Status;
+import com.documentprocessor.entity.DocumentType;
 import com.documentprocessor.service.AdminService;
 import org.springframework.data.domain.Page;
 import org.springframework.http.ResponseEntity;
@@ -29,7 +32,7 @@ public class AdminController {
 
     @GetMapping({"/dashboard", "/statistics"})
     @PreAuthorize("hasRole('ADMIN')")
-    public ResponseEntity<AdminService.DashboardStats> getDashboardStats() {
+    public ResponseEntity<DashboardStats> getDashboardStats() {
         return ResponseEntity.ok(adminService.getDashboardStats());
     }
 
@@ -39,9 +42,10 @@ public class AdminController {
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "50") int size,
             @RequestParam(required = false) Status status,
-            @RequestParam(required = false) String fileType
+            @RequestParam(required = false) String fileType,
+            @RequestParam(required = false) DocumentType documentType
     ) {
-        return ResponseEntity.ok(adminService.getAllDocuments(page, size, status, fileType));
+        return ResponseEntity.ok(adminService.getAllDocuments(page, size, status, fileType, documentType));
     }
 
     @GetMapping("/documents/failed")
@@ -57,6 +61,12 @@ public class AdminController {
     @PreAuthorize("hasRole('ADMIN')")
     public ResponseEntity<DocumentResponse> getDocumentById(@PathVariable Long id) {
         return ResponseEntity.ok(adminService.getDocumentById(id));
+    }
+
+    @GetMapping("/documents/{id}/result")
+    @PreAuthorize("hasRole('ADMIN')")
+    public ResponseEntity<DocumentResultResponse> getDocumentResult(@PathVariable String id) {
+        return ResponseEntity.ok(adminService.getDocumentResult(id));
     }
 
     @PostMapping("/documents/{id}/retry")
